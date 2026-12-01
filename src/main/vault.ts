@@ -380,7 +380,7 @@ export class Vault {
     this.indexCache?.keepOnly(present);
     const unread = new Set(this.index.setPaths(paths, paths === this.allNotes ? this.resolver : undefined));
     const toRead = paths.filter((path) => unread.has(path) || reread.has(path));
-    const updated: { path: string; text: string }[] = [];
+    let removedSent = false;
     if (toRead.length) {
       this.isIndexing = true;
       this.changed();
@@ -393,37 +393,46 @@ export class Vault {
         if (start > 0) await new Promise((resolve) => setImmediate(resolve));
         if (this.closed) return;
         const batch = toRead.slice(start, start + 64);
-        const texts = batch.map((path) => {
+        const batchUpdated: { path: string; text: string }[] = [];
+        for (const path of batch) {
           const file = this.abs(path);
+          let text: string | null = null;
+          let stat: fs.Stats | null = null;
           // Notes the watcher reported changed are always re-read; the
           // cache only stands in for a note not indexed yet whose file is
           // unchanged since it was cached.
-          if (!reread.has(path)) {
-            const cached = this.indexCache?.textIfCurrent(path, file);
-            if (cached !== null && cached !== undefined) return cached;
+          if (!reread.has(path) && this.indexCache) {
+            const hit = this.indexCache.lookup(path, file);
+            text = hit.text;
+            stat = hit.stat;
           }
-          try {
-            const text = fsx.readText(file);
-            this.indexCache?.remember(path, file, text);
-            return text;
-          } catch {
-            this.indexCache?.forget(path);
-            return null;
+          if (text === null) {
+            try {
+              text = fsx.readText(file);
+              this.indexCache?.remember(path, file, text, stat);
+            } catch {
+              this.indexCache?.forget(path);
+              continue;
+            }
           }
-        });
-        batch.forEach((path, i) => {
-          const text = texts[i];
-          if (text === null || !this.index.hasPath(path)) return;
+          if (!this.index.hasPath(path)) continue;
           // An open note's unsaved text is fresher than the disk.
           const live = this.documents.get(path)?.text ?? text;
           this.index.update(path, live);
-          updated.push({ path, text: live });
-        });
+          batchUpdated.push({ path, text: live });
+        }
+        // Stream each batch to the search worker instead of buffering all 10k notes in one postMessage.
+        if (batchUpdated.length || (!removedSent && removed.length)) {
+          this.options.onIndexChange?.(batchUpdated, removedSent ? [] : removed);
+          removedSent = true;
+        }
       }
       this.isIndexing = false;
     }
+    if (!removedSent && removed.length) {
+      this.options.onIndexChange?.([], removed);
+    }
     this.indexRevision++;
-    this.options.onIndexChange?.(updated, removed);
     this.sendVaultData();
     this.changed();
   }
@@ -3446,6 +3455,22 @@ export class Vault {
   }
 
   private propertySummaryCache: { revision: number; summary: PropertySummary[] } | null = null;
+  private quickOpenCache: { key: string; notes: { path: string; aliases: string[]; tags: string[] }[] } | null = null;
+
+  /** Cached Quick Open descriptors, rebuilt only when paths, aliases, or tags change. */
+  quickOpenNotes(): { path: string; aliases: string[]; tags: string[] }[] {
+    const key = `${this.treeRevision}:${this.index.completionRevision}`;
+    if (this.quickOpenCache?.key !== key) {
+      this.quickOpenCache = {
+        key,
+        notes: this.allNotes.map((path) => {
+          const info = this.index.info(path);
+          return { path, aliases: info?.aliases ?? [], tags: info?.tags ?? [] };
+        }),
+      };
+    }
+    return this.quickOpenCache.notes;
+  }
 
   /** Every frontmatter key with counts, type and top values (IDX-07), worked out once per properties revision. */
   propertySummary(): PropertySummary[] {
@@ -3814,22 +3839,26 @@ export function bodyPreview(text: string, lines: number): string {
   const body = text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(\r?\n|$)/, "");
   const out: string[] = [];
   let fence: string | null = null;
-  for (const raw of body.split(/\r?\n/)) {
-    const line = raw.trim();
+  let start = 0;
+  while (start <= body.length) {
+    const nl = body.indexOf("\n", start);
+    const rawEnd = nl < 0 ? body.length : nl;
+    const end = rawEnd > start && body.charCodeAt(rawEnd - 1) === 13 ? rawEnd - 1 : rawEnd;
+    const line = body.slice(start, end).trim();
     const marker = /^(`{3,}|~{3,})/.exec(line);
     if (fence) {
       if (marker && marker[1]![0] === fence[0]) fence = null;
-      continue;
-    }
-    if (marker) {
+    } else if (marker) {
       fence = marker[1]!;
-      continue;
+    } else if (line !== "" && !/^(---|\*\*\*|___)\s*$/.test(line)) {
+      const plain = plainLine(line).trim();
+      if (plain !== "") {
+        out.push(plain);
+        if (out.length >= lines) break;
+      }
     }
-    if (line === "" || /^(---|\*\*\*|___)\s*$/.test(line)) continue;
-    const plain = plainLine(line).trim();
-    if (plain === "") continue;
-    out.push(plain);
-    if (out.length >= lines) break;
+    if (nl < 0) break;
+    start = nl + 1;
   }
   return out.join("\n");
 }

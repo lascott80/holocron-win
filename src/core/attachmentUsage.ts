@@ -54,7 +54,7 @@ export function attachmentRefs(text: string, notePath: string, lookup: Attachmen
  */
 export class NameMentions {
   /** Suffix length → lower-cased name suffix → paths. Names are matched at each "." in the text. */
-  private readonly bySuffix = new Map<number, Map<string, string[]>>();
+  private readonly bySuffix = new Map<number, Map<string, { path: string; name: string }[]>>();
 
   constructor(paths: Iterable<string>) {
     for (const path of paths) {
@@ -64,8 +64,9 @@ export class NameMentions {
       if (!table) this.bySuffix.set(length, (table = new Map()));
       const key = name.slice(-length);
       const list = table.get(key);
-      if (list) list.push(path);
-      else table.set(key, [path]);
+      const entry = { path, name };
+      if (list) list.push(entry);
+      else table.set(key, [entry]);
     }
   }
 
@@ -79,21 +80,26 @@ export class NameMentions {
   private scan(lower: string, found: Set<string>) {
     for (let dot = lower.indexOf("."); dot >= 0; dot = lower.indexOf(".", dot + 1)) {
       let end = dot + 1;
-      while (end < lower.length && /[\p{L}\p{N}]/u.test(lower[end]!)) end++;
+      while (end < lower.length && isWordChar(lower, end)) end++;
       if (end === dot + 1) continue;
       for (const [length, table] of this.bySuffix) {
         if (end < length) continue;
-        for (const path of table.get(lower.slice(end - length, end)) ?? []) {
-          const name = basename(path).toLowerCase();
+        for (const { path, name } of table.get(lower.slice(end - length, end)) ?? []) {
           const start = end - name.length;
           if (start < 0 || !lower.startsWith(name, start)) continue;
           // Not the tail of a longer name: "mylogo.png" isn't "logo.png".
-          if (start > 0 && /[\p{L}\p{N}]/u.test(lower[start - 1]!)) continue;
+          if (start > 0 && isWordChar(lower, start - 1)) continue;
           found.add(path);
         }
       }
     }
   }
+}
+
+function isWordChar(text: string, index: number): boolean {
+  const code = text.charCodeAt(index);
+  if (code < 128) return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+  return /[\p{L}\p{N}]/u.test(text[index]!);
 }
 
 export interface AttachmentUsage {

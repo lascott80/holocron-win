@@ -9,9 +9,147 @@ export interface FuzzyResult {
 }
 
 const IMPOSSIBLE = -(2 ** 40);
-const isLowercase = (c: string) => /\p{Lowercase}/u.test(c);
-const isUppercase = (c: string) => /\p{Uppercase}/u.test(c);
-const isLetter = (c: string) => /\p{Alphabetic}/u.test(c);
+const NON_ASCII = /[^\x00-\x7f]/;
+
+function isLowercase(c: string): boolean {
+  const code = c.charCodeAt(0);
+  if (code < 128) return code >= 97 && code <= 122;
+  return /\p{Lowercase}/u.test(c);
+}
+function isUppercase(c: string): boolean {
+  const code = c.charCodeAt(0);
+  if (code < 128) return code >= 65 && code <= 90;
+  return /\p{Uppercase}/u.test(c);
+}
+function isLetter(c: string): boolean {
+  const code = c.charCodeAt(0);
+  if (code < 128) return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+  return /\p{Alphabetic}/u.test(c);
+}
+
+// Reusable flat DP scratch buffers (grown on demand) to avoid 2D array allocations per candidate.
+let bestBuf = new Float64Array(1024);
+let fromBuf = new Int32Array(1024);
+
+function ensureBuffers(size: number) {
+  if (size > bestBuf.length) {
+    const next = Math.max(size, bestBuf.length * 2);
+    bestBuf = new Float64Array(next);
+    fromBuf = new Int32Array(next);
+  }
+}
+
+interface PreparedNeedle {
+  chars: string[];
+  ascii: boolean;
+  joined: string;
+}
+
+function prepareNeedle(query: string): PreparedNeedle {
+  const ascii = !NON_ASCII.test(query);
+  if (ascii) {
+    const chars: string[] = [];
+    for (let i = 0; i < query.length; i++) {
+      const code = query.charCodeAt(i);
+      if (code === 32 || (code >= 9 && code <= 13)) continue;
+      chars.push(code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : query[i]!);
+    }
+    return { chars, ascii: true, joined: chars.join("") };
+  }
+  const chars = Array.from(query).filter((c) => !/\s/u.test(c)).map((c) => c.toLowerCase());
+  return { chars, ascii: false, joined: chars.join("") };
+}
+
+function fuzzyMatchPrepared(prepared: PreparedNeedle, candidate: string): FuzzyResult | null {
+  const needle = prepared.chars;
+  const n = needle.length;
+  if (n === 0) return { score: 0, indices: [] };
+
+  // Zero-allocation ASCII subsequence reject before allocating any character arrays.
+  if (prepared.ascii && !NON_ASCII.test(candidate)) {
+    const m = candidate.length;
+    if (n > m) return null;
+    const lower = candidate.toLowerCase();
+    let probe = 0;
+    const joined = prepared.joined;
+    for (let j = 0; j < m && probe < n; j++) {
+      if (lower.charCodeAt(j) === joined.charCodeAt(probe)) probe++;
+    }
+    if (probe !== n) return null;
+    return scoreDp(needle, candidate, lower, m);
+  }
+
+  const original = Array.from(candidate);
+  const m = original.length;
+  if (n > m) return null;
+  const haystack = original.map((c) => c.toLowerCase());
+  let probe = 0;
+  for (let j = 0; j < m && probe < n; j++) if (haystack[j] === needle[probe]) probe++;
+  if (probe !== n) return null;
+  return scoreDp(needle, original, haystack, m);
+}
+
+function scoreDp(needle: readonly string[], original: string | readonly string[], haystack: string | readonly string[], m: number): FuzzyResult | null {
+  const n = needle.length;
+  const total = n * m;
+  ensureBuffers(total);
+  const best = bestBuf;
+  const from = fromBuf;
+  best.fill(IMPOSSIBLE, 0, total);
+  from.fill(-1, 0, total);
+
+  const bonus = (j: number): number => {
+    if (j === 0) return 12;
+    const previous = original[j - 1]!;
+    const current = original[j]!;
+    if (previous === " " || previous === "-" || previous === "_" || previous === "/" || previous === ".") return 10;
+    if (isLowercase(previous) && isUppercase(current)) return 8;
+    if (!isLetter(previous) && isLetter(current)) return 6;
+    return 0;
+  };
+
+  const n0 = needle[0]!;
+  for (let j = 0; j < m; j++) {
+    if (haystack[j] === n0) best[j] = 1 + bonus(j) - Math.min(j, 8);
+  }
+  for (let i = 1; i < n; i++) {
+    const prevOff = (i - 1) * m;
+    const rowOff = i * m;
+    const ni = needle[i]!;
+    let runningBest = IMPOSSIBLE;
+    let runningIndex = -1;
+    for (let j = i; j < m; j++) {
+      if (j >= 2 && best[prevOff + j - 2]! > runningBest) {
+        runningBest = best[prevOff + j - 2]!;
+        runningIndex = j - 2;
+      }
+      if (haystack[j] !== ni) continue;
+      const prevAdj = best[prevOff + j - 1]!;
+      const consecutive = prevAdj > IMPOSSIBLE ? prevAdj + 8 : IMPOSSIBLE;
+      const gapped = runningBest > IMPOSSIBLE ? runningBest - 2 : IMPOSSIBLE;
+      if (consecutive >= gapped && consecutive > IMPOSSIBLE) {
+        best[rowOff + j] = consecutive + 1 + bonus(j);
+        from[rowOff + j] = j - 1;
+      } else if (gapped > IMPOSSIBLE) {
+        best[rowOff + j] = gapped + 1 + bonus(j);
+        from[rowOff + j] = runningIndex;
+      }
+    }
+  }
+
+  const lastOff = (n - 1) * m;
+  let end = 0;
+  for (let j = 1; j < m; j++) if (best[lastOff + j]! > best[lastOff + end]!) end = j;
+  const endScore = best[lastOff + end]!;
+  if (!(endScore > IMPOSSIBLE)) return null;
+  const indices = new Array<number>(n);
+  let j = end;
+  for (let i = n - 1; i >= 0; i--) {
+    indices[i] = j;
+    if (i > 0) j = from[i * m + j]!;
+  }
+  return { score: endScore * 4 - m, indices };
+}
 
 /**
  * Subsequence fuzzy matching: every query character must appear in order
@@ -20,67 +158,7 @@ const isLetter = (c: string) => /\p{Alphabetic}/u.test(c);
  * candidates win ties. Null if the query isn't a subsequence.
  */
 export function fuzzyMatch(query: string, candidate: string): FuzzyResult | null {
-  const needle = Array.from(query).filter((c) => !/\s/u.test(c)).map((c) => c.toLowerCase());
-  if (needle.length === 0) return { score: 0, indices: [] };
-  const original = Array.from(candidate);
-  const haystack = original.map((c) => c.toLowerCase());
-  const n = needle.length, m = haystack.length;
-  if (n > m) return null;
-
-  // Quick reject: not a subsequence at all.
-  let probe = 0;
-  for (const c of haystack) if (probe < n && c === needle[probe]) probe++;
-  if (probe !== n) return null;
-
-  const bonus = (j: number): number => {
-    if (j === 0) return 12;
-    const previous = original[j - 1]!, current = original[j]!;
-    if (" -_/.".includes(previous)) return 10;
-    if (isLowercase(previous) && isUppercase(current)) return 8;
-    if (!isLetter(previous) && isLetter(current)) return 6;
-    return 0;
-  };
-
-  // best[i][j]: best score with needle[i] matched at haystack[j].
-  const best = Array.from({ length: n }, () => new Array<number>(m).fill(IMPOSSIBLE));
-  const from = Array.from({ length: n }, () => new Array<number>(m).fill(-1));
-
-  for (let j = 0; j < m; j++) {
-    if (haystack[j] === needle[0]) best[0]![j] = 1 + bonus(j) - Math.min(j, 8);
-  }
-  for (let i = 1; i < n; i++) {
-    const previous = best[i - 1]!, row = best[i]!;
-    let runningBest = IMPOSSIBLE; // max of previous[k] for k < j-1
-    let runningIndex = -1;
-    for (let j = i; j < m; j++) {
-      if (j >= 2 && previous[j - 2]! > runningBest) {
-        runningBest = previous[j - 2]!;
-        runningIndex = j - 2;
-      }
-      if (haystack[j] !== needle[i]) continue;
-      const consecutive = previous[j - 1]! > IMPOSSIBLE ? previous[j - 1]! + 8 : IMPOSSIBLE;
-      const gapped = runningBest > IMPOSSIBLE ? runningBest - 2 : IMPOSSIBLE;
-      if (consecutive >= gapped && consecutive > IMPOSSIBLE) {
-        row[j] = consecutive + 1 + bonus(j);
-        from[i]![j] = j - 1;
-      } else if (gapped > IMPOSSIBLE) {
-        row[j] = gapped + 1 + bonus(j);
-        from[i]![j] = runningIndex;
-      }
-    }
-  }
-
-  const last = best[n - 1]!;
-  let end = 0;
-  for (let j = 1; j < m; j++) if (last[j]! > last[end]!) end = j;
-  if (!(last[end]! > IMPOSSIBLE)) return null;
-  const indices = [end];
-  let j = end;
-  for (let i = n - 1; i > 0; i--) {
-    j = from[i]![j]!;
-    indices.push(j);
-  }
-  return { score: last[end]! * 4 - m, indices: indices.reverse() };
+  return fuzzyMatchPrepared(prepareNeedle(query), candidate);
 }
 
 export interface QuickOpenNote {
@@ -112,10 +190,12 @@ function ranked(a: QuickOpenHit, b: QuickOpenHit): number {
  * - An empty query lists recent notes.
  */
 export function quickOpenSearch(notes: QuickOpenNote[], recent: string[], query: string, limit = 50): QuickOpenHit[] {
-  const recencyBonus = (path: string) => {
-    const position = recent.indexOf(path);
-    return position < 0 ? 0 : Math.max(0, 20 - position * 2);
-  };
+  const recentBonus = new Map<string, number>();
+  for (let i = 0; i < recent.length; i++) {
+    const bonus = Math.max(0, 20 - i * 2);
+    if (bonus > 0 && !recentBonus.has(recent[i]!)) recentBonus.set(recent[i]!, bonus);
+  }
+  const recencyBonus = (path: string) => recentBonus.get(path) ?? 0;
 
   const trimmed = trimSpaces(query);
   if (trimmed === "") {
@@ -134,22 +214,26 @@ export function quickOpenSearch(notes: QuickOpenNote[], recent: string[], query:
       .slice(0, limit);
   }
 
+  const prepared = prepareNeedle(trimmed);
   const hits: QuickOpenHit[] = [];
   for (const note of notes) {
-    const candidates: QuickOpenHit[] = [];
-    const title = fuzzyMatch(trimmed, stem(note.path));
-    if (title) candidates.push({ path: note.path, field: { kind: "title" }, indices: title.indices, score: title.score + 40 });
+    let winner: QuickOpenHit | null = null;
+    const title = fuzzyMatchPrepared(prepared, stem(note.path));
+    if (title) winner = { path: note.path, field: { kind: "title" }, indices: title.indices, score: title.score + 40 };
     for (const alias of note.aliases) {
-      const match = fuzzyMatch(trimmed, alias);
-      if (match) candidates.push({ path: note.path, field: { kind: "alias", alias }, indices: match.indices, score: match.score + 20 });
+      const match = fuzzyMatchPrepared(prepared, alias);
+      if (match && (winner === null || match.score + 20 > winner.score)) {
+        winner = { path: note.path, field: { kind: "alias", alias }, indices: match.indices, score: match.score + 20 };
+      }
     }
-    if (candidates.length === 0) {
-      const match = fuzzyMatch(trimmed, withoutExtension(note.path));
-      if (match) candidates.push({ path: note.path, field: { kind: "path" }, indices: match.indices, score: match.score });
+    if (winner === null) {
+      const match = fuzzyMatchPrepared(prepared, withoutExtension(note.path));
+      if (match) winner = { path: note.path, field: { kind: "path" }, indices: match.indices, score: match.score };
     }
-    // The first of equally good fields wins, as in Swift's max(by:).
-    const winner = candidates.reduce<QuickOpenHit | null>((a, b) => (a === null || b.score > a.score ? b : a), null);
-    if (winner) hits.push({ ...winner, score: winner.score + recencyBonus(note.path) });
+    if (winner) {
+      winner.score += recencyBonus(note.path);
+      hits.push(winner);
+    }
   }
   return hits.sort(ranked).slice(0, limit);
 }

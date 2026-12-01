@@ -507,22 +507,53 @@ export function compareCells(a: PropertyValue | number, b: PropertyValue | numbe
   }
 }
 
+type SortKey = { empty: true } | { empty: false; num: number; text: string };
+
+function sortKeyFor(value: PropertyValue | number, kind: ColumnKind): SortKey {
+  if (isEmptyCell(value)) return { empty: true };
+  switch (kind) {
+    case "number": {
+      const num = typeof value === "number" ? value : Number(Array.isArray(value) ? value[0] : value);
+      return { empty: false, num, text: Number.isNaN(num) ? String(value) : "" };
+    }
+    case "checkbox":
+      return { empty: false, num: value === true ? 1 : 0, text: "" };
+    case "date":
+    case "datetime": {
+      const num = typeof value === "number" ? value : (parseDateValue(String(value))?.getTime() ?? NaN);
+      return { empty: false, num, text: Number.isNaN(num) ? String(value) : "" };
+    }
+    default:
+      return { empty: false, num: NaN, text: Array.isArray(value) ? value.join(", ") : String(value) };
+  }
+}
+
 /** Rows in the view's order: each sort in turn (empty cells last either way), then by title and path so the order is stable. */
 export function sortRows(rows: readonly BaseRow[], sort: readonly BaseSort[], kindOf: (column: string) => ColumnKind): BaseRow[] {
-  const sorted = [...rows];
-  sorted.sort((a, b) => {
-    for (const { column, direction } of sort) {
-      const x = cellValue(a, column);
-      const y = cellValue(b, column);
-      const emptyX = isEmptyCell(x);
-      const emptyY = isEmptyCell(y);
-      if (emptyX !== emptyY) return emptyX ? 1 : -1;
-      const result = compareCells(x, y, kindOf(column));
-      if (result !== 0) return direction === "desc" ? -result : result;
+  if (rows.length <= 1) return [...rows];
+  if (sort.length === 0) {
+    return [...rows].sort((a, b) => naturalCompare(a.title, b.title) || naturalCompare(a.path, b.path));
+  }
+  // Schwartzian transform: resolve column kinds and parse dates/numbers once in O(N) instead of O(N log N).
+  const specs = sort.map(({ column, direction }) => ({ column, kind: kindOf(column), desc: direction === "desc" }));
+  const keyed = rows.map((row) => ({
+    row,
+    keys: specs.map(({ column, kind }) => sortKeyFor(cellValue(row, column), kind)),
+  }));
+  keyed.sort((a, b) => {
+    for (let i = 0; i < specs.length; i++) {
+      const kx = a.keys[i]!;
+      const ky = b.keys[i]!;
+      if (kx.empty || ky.empty) {
+        if (kx.empty !== ky.empty) return kx.empty ? 1 : -1;
+        continue;
+      }
+      const result = !Number.isNaN(kx.num) && !Number.isNaN(ky.num) ? kx.num - ky.num : naturalCompare(kx.text, ky.text);
+      if (result !== 0) return specs[i]!.desc ? -result : result;
     }
-    return naturalCompare(a.title, b.title) || naturalCompare(a.path, b.path);
+    return naturalCompare(a.row.title, b.row.title) || naturalCompare(a.row.path, b.row.path);
   });
-  return sorted;
+  return keyed.map((entry) => entry.row);
 }
 
 /** A cell as plain text (lists joined, times as ISO dates), for searching within a view and for cards. */
@@ -538,9 +569,9 @@ export function cellText(value: PropertyValue | number, kind: ColumnKind): strin
 export function searchRows(rows: readonly BaseRow[], columns: readonly string[], text: string, kindOf: (column: string) => ColumnKind): BaseRow[] {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [...rows];
-  const shown = [...new Set(["file.name", "file.path", "file.tags", ...columns])];
+  const shown = [...new Set(["file.name", "file.path", "file.tags", ...columns])].map((column) => ({ column, kind: kindOf(column) }));
   return rows.filter((row) => {
-    const haystack = shown.map((column) => cellText(cellValue(row, column), kindOf(column))).join("\n").toLowerCase();
+    const haystack = shown.map(({ column, kind }) => cellText(cellValue(row, column), kind)).join("\n").toLowerCase();
     return words.every((word) => haystack.includes(word));
   });
 }

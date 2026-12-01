@@ -33,8 +33,12 @@ type Token = (typeof TOKENS)[number];
 
 type Part = { literal: string } | { token: Token };
 
-/** Splits a Moment format into tokens and literal text. Text in [brackets] is literal, as is any other character. */
+const compiledFormats = new Map<string, Part[]>();
+
+/** Splits a Moment format into tokens and literal text (memoized). Text in [brackets] is literal. */
 function compile(format: string): Part[] {
+  const cached = compiledFormats.get(format);
+  if (cached) return cached;
   const parts: Part[] = [];
   let literal = "";
   const flush = () => {
@@ -63,6 +67,8 @@ function compile(format: string): Part[] {
     i += char.length;
   }
   flush();
+  if (compiledFormats.size >= 64) compiledFormats.clear();
+  compiledFormats.set(format, parts);
   return parts;
 }
 

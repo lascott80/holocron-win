@@ -40,6 +40,8 @@ export class IndexCache {
   private notes = new Map<string, CachedNote>();
   private dirty = false;
   private timer: NodeJS.Timeout | null = null;
+  private writing = false;
+  private disposed = false;
   private readonly file: string;
 
   constructor(
@@ -76,24 +78,33 @@ export class IndexCache {
    * and modification time, else null (the caller reads the file).
    */
   textIfCurrent(notePath: string, file: string): string | null {
-    const entry = this.notes.get(notePath);
-    if (!entry) return null;
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(file);
-    } catch {
-      return null;
-    }
-    return stat.size === entry.size && stat.mtimeMs === entry.mtime ? entry.text : null;
+    return this.lookup(notePath, file).text;
   }
 
-  /** Remembers the text just read from `file`. */
-  remember(notePath: string, file: string, text: string) {
+  /** Single-stat cache lookup: returns the cached text when current, plus the `fs.Stats` for reuse on a miss. */
+  lookup(notePath: string, file: string): { text: string | null; stat: fs.Stats | null } {
     let stat: fs.Stats;
     try {
       stat = fs.statSync(file);
     } catch {
-      return;
+      return { text: null, stat: null };
+    }
+    const entry = this.notes.get(notePath);
+    if (entry && stat.size === entry.size && stat.mtimeMs === entry.mtime) {
+      return { text: entry.text, stat };
+    }
+    return { text: null, stat };
+  }
+
+  /** Remembers the text just read from `file` (reuses `knownStat` when already fetched). */
+  remember(notePath: string, file: string, text: string, knownStat?: fs.Stats | null) {
+    let stat = knownStat ?? null;
+    if (!stat) {
+      try {
+        stat = fs.statSync(file);
+      } catch {
+        return;
+      }
     }
     const entry = this.notes.get(notePath);
     if (entry && entry.size === stat.size && entry.mtime === stat.mtimeMs && entry.text === text) return;
@@ -115,10 +126,35 @@ export class IndexCache {
 
   private markDirty() {
     this.dirty = true;
-    this.timer ??= setTimeout(() => this.flush(), WRITE_DELAY);
+    this.timer ??= setTimeout(() => void this.flushAsync(), WRITE_DELAY);
   }
 
-  /** Writes the cache now if it changed. Errors are swallowed: the cache is optional. */
+  /** Non-blocking background write so periodic flushes don't stall the main thread on disk I/O. */
+  private async flushAsync() {
+    this.timer = null;
+    if (!this.dirty || this.writing || this.disposed) return;
+    this.dirty = false;
+    this.writing = true;
+    const data: CacheFile = { format: FORMAT, root: this.root, notes: Object.fromEntries(this.notes) };
+    const tmp = path.join(path.dirname(this.file), `.${path.basename(this.file)}.${process.pid}.${Date.now()}.tmp`);
+    try {
+      await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
+      await fs.promises.writeFile(tmp, JSON.stringify(data), "utf8");
+      if (this.disposed) {
+        await fs.promises.rm(tmp, { force: true }).catch(() => {});
+        return;
+      }
+      await fs.promises.rename(tmp, this.file);
+    } catch (error) {
+      await fs.promises.rm(tmp, { force: true }).catch(() => {});
+      console.warn("Couldn’t write the index cache:", error);
+    } finally {
+      this.writing = false;
+      if (this.dirty && !this.disposed) this.timer ??= setTimeout(() => void this.flushAsync(), WRITE_DELAY);
+    }
+  }
+
+  /** Writes the cache synchronously now if it changed (used on vault close). Errors are swallowed. */
   flush() {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
@@ -134,6 +170,7 @@ export class IndexCache {
 
   /** Stops the pending write (the vault is closing; `flush` first if it should be kept). */
   dispose() {
+    this.disposed = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }

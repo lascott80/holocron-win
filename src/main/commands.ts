@@ -409,8 +409,7 @@ export function createCommands(app: HolocronApp): Record<string, Command> {
       vault.replaceInNotes(str(query), str(replacement), bool(matchCase), bool(useRegex), optStr(onlyPath)),
     ),
     quickOpen: withVault((vault, query, limit) => {
-      const notes = vault.allNotes.map((path) => ({ path, title: stem(path), aliases: vault.index.info(path)?.aliases ?? [], tags: vault.index.info(path)?.tags ?? [] }));
-      return quickOpenSearch(notes, vault.recentNotes, str(query), typeof limit === "number" ? limit : 30);
+      return quickOpenSearch(vault.quickOpenNotes(), vault.recentNotes, str(query), typeof limit === "number" ? limit : 30);
     }),
   };
 }
