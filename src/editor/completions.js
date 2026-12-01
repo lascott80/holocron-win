@@ -285,12 +285,23 @@ const POPULAR_EMOJI = [
   "rotating_light", "recycle", "pencil2", "clipboard", "lipstick", "rose", "dog", "cat", "unicorn",
 ];
 
-const EMOJI_OPTIONS = Object.entries(EMOJI).map(([name, emoji], index) => ({
-  label: `:${name}:`,
-  emoji,
-  // Popular ones first (in POPULAR_EMOJI order), then gemoji order: faces before objects and flags.
-  boost: POPULAR_EMOJI.includes(name) ? 1 - POPULAR_EMOJI.indexOf(name) / 1000 : -index / 10000,
-}));
+const POPULAR_RANK = new Map(POPULAR_EMOJI.map((name, index) => [name, index]));
+let emojiOptions = null;
+
+function getEmojiOptions() {
+  if (!emojiOptions) {
+    emojiOptions = Object.entries(EMOJI).map(([name, emoji], index) => {
+      const rank = POPULAR_RANK.get(name);
+      return {
+        label: `:${name}:`,
+        emoji,
+        // Popular ones first (in POPULAR_EMOJI order), then gemoji order: faces before objects and flags.
+        boost: rank !== undefined ? 1 - rank / 1000 : -index / 10000,
+      };
+    });
+  }
+  return emojiOptions;
+}
 
 /** Draws the emoji before the shortcode in the list. */
 function renderEmoji(completion) {
@@ -306,7 +317,7 @@ export function emojiCompletions(context) {
   const before = line.text.slice(0, context.pos - line.from);
   const match = /(?:^|\s):([\w+-]{2,})$/.exec(before);
   if (!match || inCode(context.state, context.pos)) return null;
-  return { from: context.pos - match[1].length - 1, options: EMOJI_OPTIONS, validFor: /^:[\w+-]*$/ };
+  return { from: context.pos - match[1].length - 1, options: getEmojiOptions(), validFor: /^:[\w+-]*$/ };
 }
 
 const emojiOptionTheme = EditorView.baseTheme({

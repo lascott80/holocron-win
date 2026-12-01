@@ -10,6 +10,18 @@ const alias = {
   "@shared": resolve(__dirname, "src/shared"),
 };
 
+// Strip legacy .woff/.ttf fallback font rules from KaTeX CSS: Electron runs Chromium 140,
+// which always loads .woff2, saving ~780 KB and 40 unused font files in the packaged app.
+const stripLegacyKatexFonts = {
+  name: "strip-legacy-katex-fonts",
+  enforce: "pre" as const,
+  transform(code: string, id: string) {
+    const clean = id.split("?")[0]!;
+    if (!clean.endsWith("katex.min.css") && !clean.endsWith("katex.css")) return null;
+    return code.replace(/,url\(fonts\/[^)]+\.(?:woff|ttf)\)\s*format\("[^"]+"\)/g, "");
+  },
+};
+
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
@@ -36,8 +48,11 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(__dirname, "src/renderer"),
-    resolve: { alias: { ...alias, "@editor": resolve(__dirname, "src/editor") } },
-    plugins: [svelte()],
+    resolve: {
+      // Deduplicate Mermaid's nested node_modules/katex against the top-level katex package.
+      alias: { ...alias, "@editor": resolve(__dirname, "src/editor"), katex: resolve(__dirname, "node_modules/katex") },
+    },
+    plugins: [stripLegacyKatexFonts, svelte()],
     build: {
       target: "chrome140",
       outDir: resolve(out, "renderer"),

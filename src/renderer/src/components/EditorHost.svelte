@@ -9,7 +9,6 @@
   import { editorVariables } from "../lib/theme";
   import { editorHotkeys, zoomText } from "../lib/commands";
   import BacklinksPanel from "./detail/BacklinksPanel.svelte";
-  import BaseView from "./detail/BaseView.svelte";
 
   let { visible }: { visible: boolean } = $props();
   let dragging = $state(false);
@@ -50,8 +49,15 @@
     if (!app.editorReady) return;
     editorFor("main")?.setBlockHost({
       mountBase: (target, source) => {
-        const instance = mount(BaseView, { target, props: { source } });
-        return () => void unmount(instance);
+        let destroyed = false;
+        let instance: Record<string, unknown> | null = null;
+        void import("./detail/BaseView.svelte").then(({ default: BaseView }) => {
+          if (!destroyed) instance = mount(BaseView, { target, props: { source } });
+        });
+        return () => {
+          destroyed = true;
+          if (instance) void unmount(instance);
+        };
       },
     });
   });

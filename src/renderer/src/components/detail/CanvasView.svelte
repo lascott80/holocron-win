@@ -146,17 +146,22 @@
     return `holocron-asset://relative/${encodeURIComponent(file)}?from=${encodeURIComponent(canvas.path)}`;
   }
 
-  // Note previews for file cards, fetched once per file (and again when the canvas reloads).
+  // Note previews for file cards, fetched in one batch per reload with cancellation.
   let previews = $state<Record<string, { path: string; text: string } | null>>({});
   $effect(() => {
-    const wanted = new Set(cards.flatMap((node) => (node.type === "file" && isNote(node.file) ? [node.file] : [])));
+    const wanted = [...new Set(cards.flatMap((node) => (node.type === "file" && isNote(node.file) ? [node.file] : [])))];
     void canvas.revision;
     previews = {};
-    for (const file of wanted) {
-      void call<{ path: string; text: string } | null>("notePreview", file, PREVIEW_LINES).then((preview) => {
-        previews = { ...previews, [file]: preview };
-      });
-    }
+    if (!wanted.length) return;
+    let cancelled = false;
+    void Promise.all(
+      wanted.map((file) => call<{ path: string; text: string } | null>("notePreview", file, PREVIEW_LINES).then((preview) => [file, preview] as const)),
+    ).then((entries) => {
+      if (!cancelled) previews = Object.fromEntries(entries);
+    });
+    return () => {
+      cancelled = true;
+    };
   });
 
   /** The header of a file card opens the note in a new tab; other files open as links do (LNK-06). */
@@ -176,13 +181,32 @@
   let pan: { x: number; y: number; startX: number; startY: number; moved: boolean; pointerId: number } | null = null;
   /** A drag is under way (the cursor shows a closed hand). */
   let panning = $state(false);
+  let pendingView: { x: number; y: number; k: number } | null = null;
+  let viewRaf = 0;
+
+  function scheduleView(next: { x: number; y: number; k: number }) {
+    pendingView = next;
+    if (viewRaf) return;
+    viewRaf = requestAnimationFrame(() => {
+      viewRaf = 0;
+      if (pendingView) {
+        view = pendingView;
+        pendingView = null;
+      }
+    });
+  }
+
+  $effect(() => () => {
+    if (viewRaf) cancelAnimationFrame(viewRaf);
+  });
 
   function onPointerDown(event: PointerEvent) {
     if (event.button !== 0 && event.button !== 1) return;
     const element = event.target as Element | null;
     // Buttons and text inside cards keep their own behaviour (text stays selectable).
     if (element?.closest(".card, button, a")) return;
-    pan = { x: view.x, y: view.y, startX: event.clientX, startY: event.clientY, moved: false, pointerId: event.pointerId };
+    const base = pendingView ?? view;
+    pan = { x: base.x, y: base.y, startX: event.clientX, startY: event.clientY, moved: false, pointerId: event.pointerId };
     stage?.setPointerCapture(event.pointerId);
   }
 
@@ -191,7 +215,8 @@
     if (!pan.moved && Math.hypot(event.clientX - pan.startX, event.clientY - pan.startY) <= 3) return;
     pan.moved = true;
     panning = true;
-    view = { ...view, x: pan.x + event.clientX - pan.startX, y: pan.y + event.clientY - pan.startY };
+    const cur = pendingView ?? view;
+    scheduleView({ k: cur.k, x: pan.x + event.clientX - pan.startX, y: pan.y + event.clientY - pan.startY });
   }
 
   function onPointerUp(event: PointerEvent) {
@@ -215,9 +240,10 @@
     const box = stage.getBoundingClientRect();
     const px = event.clientX - box.left;
     const py = event.clientY - box.top;
-    const k = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, view.k * Math.exp(-event.deltaY * 0.0015)));
+    const cur = pendingView ?? view;
+    const k = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, cur.k * Math.exp(-event.deltaY * 0.0015)));
     // Zoom about the pointer: the world point under it stays put.
-    view = { k, x: px - ((px - view.x) * k) / view.k, y: py - ((py - view.y) * k) / view.k };
+    scheduleView({ k, x: px - ((px - cur.x) * k) / cur.k, y: py - ((py - cur.y) * k) / cur.k });
   }
 
   function onKeydown(event: KeyboardEvent) {

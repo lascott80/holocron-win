@@ -78,8 +78,34 @@
 
   const numberFormat = new Intl.NumberFormat();
   const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-  const words = $derived(app.text.match(/\S+/g)?.length ?? 0);
-  const characters = $derived(Array.from(app.text).length);
+  function countWords(text: string): number {
+    let count = 0;
+    let inWord = false;
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      const space = code <= 32 ? code === 32 || (code >= 9 && code <= 13) : code >= 128 && /\s/u.test(text[i]!);
+      if (space) inWord = false;
+      else if (!inWord) {
+        inWord = true;
+        count++;
+      }
+    }
+    return count;
+  }
+  function countCodePoints(text: string): number {
+    let count = 0;
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+        const next = text.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) i++;
+      }
+      count++;
+    }
+    return count;
+  }
+  const words = $derived(tab === "info" ? countWords(app.text) : 0);
+  const characters = $derived(tab === "info" ? countCodePoints(app.text) : 0);
   const folder = $derived(path ? dirname(path) : "");
 
   let scroller = $state<HTMLElement>();

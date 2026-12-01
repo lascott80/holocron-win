@@ -52,8 +52,36 @@
     return `Last saved at ${isToday ? time : `${date}, ${time}`}`;
   });
 
-  // Counts (UI-32)
-  const words = $derived(app.text.split(/\s+/).filter(Boolean).length);
+  // Counts (UI-32): zero-allocation word scan, debounced during continuous typing.
+  function countWords(text: string): number {
+    let count = 0;
+    let inWord = false;
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      const space = code <= 32 ? code === 32 || (code >= 9 && code <= 13) : code >= 128 && /\s/u.test(text[i]!);
+      if (space) inWord = false;
+      else if (!inWord) {
+        inWord = true;
+        count++;
+      }
+    }
+    return count;
+  }
+  let words = $state(0);
+  let lastDocPath: string | null = null;
+  $effect(() => {
+    const text = app.text;
+    const currentPath = doc?.path ?? null;
+    if (currentPath !== lastDocPath) {
+      lastDocPath = currentPath;
+      words = countWords(text);
+      return;
+    }
+    const timer = setTimeout(() => {
+      words = countWords(text);
+    }, 150);
+    return () => clearTimeout(timer);
+  });
   const selectedWords = $derived(app.cursor.selectedWords);
   const selectedCharacters = $derived(app.cursor.selectedCharacters);
   const wordLabel = $derived(

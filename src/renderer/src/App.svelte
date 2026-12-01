@@ -16,30 +16,13 @@
   import FormattingBar from "./components/detail/FormattingBar.svelte";
   import Breadcrumb from "./components/detail/Breadcrumb.svelte";
   import PaneTree from "./components/detail/PaneTree.svelte";
-  import StackedTabs from "./components/detail/StackedTabs.svelte";
-  import CanvasView from "./components/detail/CanvasView.svelte";
-  import BaseView from "./components/detail/BaseView.svelte";
   import SyncConflictBanner from "./components/detail/SyncConflictBanner.svelte";
-  import SyncConflictSheet from "./components/overlays/SyncConflictSheet.svelte";
-  import GraphView from "./components/overlays/GraphView.svelte";
   import MissingBanner from "./components/detail/MissingBanner.svelte";
   import StatusBar from "./components/detail/StatusBar.svelte";
   import EmptyEditor from "./components/detail/EmptyEditor.svelte";
   import QuickOpen from "./components/overlays/QuickOpen.svelte";
-  import NoteComposer from "./components/overlays/NoteComposer.svelte";
-  import TemplatePicker from "./components/overlays/TemplatePicker.svelte";
   import Welcome from "./components/overlays/Welcome.svelte";
-  import SettingsDialog from "./components/overlays/SettingsDialog.svelte";
-  import AboutDialog from "./components/overlays/AboutDialog.svelte";
-  import ConflictSheet from "./components/overlays/ConflictSheet.svelte";
-  import HistorySheet from "./components/overlays/HistorySheet.svelte";
-  import DeleteConfirm from "./components/overlays/DeleteConfirm.svelte";
-  import AttachmentCleanup from "./components/overlays/AttachmentCleanup.svelte";
-  import OrganiseAttachments from "./components/overlays/OrganiseAttachments.svelte";
-  import AttachmentConfirm from "./components/overlays/AttachmentConfirm.svelte";
   import AlertDialog from "./components/overlays/AlertDialog.svelte";
-  import RenameTagDialog from "./components/overlays/RenameTagDialog.svelte";
-  import WorkspaceDialog from "./components/overlays/WorkspaceDialog.svelte";
   import Toast from "./components/overlays/Toast.svelte";
   import UpdatePrompt from "./components/overlays/UpdatePrompt.svelte";
 
@@ -126,11 +109,11 @@
       <div class="main-content" bind:this={mainContent}>
         <EditorHost visible={Boolean(vault) && hasNote && !stacked} />
         {#if vault && stacked}
-          <StackedTabs />
+          {#await import("./components/detail/StackedTabs.svelte") then { default: StackedTabs }}<StackedTabs />{/await}
         {:else if vault && canvas}
-          <CanvasView {canvas} />
+          {#await import("./components/detail/CanvasView.svelte") then { default: CanvasView }}<CanvasView {canvas} />{/await}
         {:else if vault && base}
-          <BaseView {base} />
+          {#await import("./components/detail/BaseView.svelte") then { default: BaseView }}<BaseView {base} />{/await}
         {:else if vault && !hasNote}
           <EmptyEditor />
         {/if}
@@ -158,20 +141,20 @@
 </div>
 
 {#if app.quickOpen}<QuickOpen />{/if}
-{#if app.composer}<NoteComposer />{/if}
-{#if app.templatePicker}<TemplatePicker />{/if}
-{#if app.settingsOpen}<SettingsDialog />{/if}
-{#if app.aboutOpen}<AboutDialog />{/if}
-{#if app.historyOpen && app.doc}<HistorySheet />{/if}
-{#if vault?.conflict}<ConflictSheet />{/if}
-{#if app.syncReview}<SyncConflictSheet />{/if}
-{#if app.graphOpen && vault}<GraphView />{/if}
-{#if vault?.pendingDeletion}<DeleteConfirm />{/if}
-{#if app.renamingTag !== null && vault}<RenameTagDialog />{/if}
-{#if app.workspaceDialog && vault}<WorkspaceDialog />{/if}
-{#if vault?.attachmentCleanup}<AttachmentCleanup />{/if}
-{#if vault?.attachmentOrganise}<OrganiseAttachments />{/if}
-{#if vault?.attachmentConfirm}<AttachmentConfirm />{/if}
+{#if app.composer}{#await import("./components/overlays/NoteComposer.svelte") then { default: NoteComposer }}<NoteComposer />{/await}{/if}
+{#if app.templatePicker}{#await import("./components/overlays/TemplatePicker.svelte") then { default: TemplatePicker }}<TemplatePicker />{/await}{/if}
+{#if app.settingsOpen}{#await import("./components/overlays/SettingsDialog.svelte") then { default: SettingsDialog }}<SettingsDialog />{/await}{/if}
+{#if app.aboutOpen}{#await import("./components/overlays/AboutDialog.svelte") then { default: AboutDialog }}<AboutDialog />{/await}{/if}
+{#if app.historyOpen && app.doc}{#await import("./components/overlays/HistorySheet.svelte") then { default: HistorySheet }}<HistorySheet />{/await}{/if}
+{#if vault?.conflict}{#await import("./components/overlays/ConflictSheet.svelte") then { default: ConflictSheet }}<ConflictSheet />{/await}{/if}
+{#if app.syncReview}{#await import("./components/overlays/SyncConflictSheet.svelte") then { default: SyncConflictSheet }}<SyncConflictSheet />{/await}{/if}
+{#if app.graphOpen && vault}{#await import("./components/overlays/GraphView.svelte") then { default: GraphView }}<GraphView />{/await}{/if}
+{#if vault?.pendingDeletion}{#await import("./components/overlays/DeleteConfirm.svelte") then { default: DeleteConfirm }}<DeleteConfirm />{/await}{/if}
+{#if app.renamingTag !== null && vault}{#await import("./components/overlays/RenameTagDialog.svelte") then { default: RenameTagDialog }}<RenameTagDialog />{/await}{/if}
+{#if app.workspaceDialog && vault}{#await import("./components/overlays/WorkspaceDialog.svelte") then { default: WorkspaceDialog }}<WorkspaceDialog />{/await}{/if}
+{#if vault?.attachmentCleanup}{#await import("./components/overlays/AttachmentCleanup.svelte") then { default: AttachmentCleanup }}<AttachmentCleanup />{/await}{/if}
+{#if vault?.attachmentOrganise}{#await import("./components/overlays/OrganiseAttachments.svelte") then { default: OrganiseAttachments }}<OrganiseAttachments />{/await}{/if}
+{#if vault?.attachmentConfirm}{#await import("./components/overlays/AttachmentConfirm.svelte") then { default: AttachmentConfirm }}<AttachmentConfirm />{/await}{/if}
 {#if app.state.errorMessage}<AlertDialog />{/if}
 <UpdatePrompt />
 <PopupMenu />

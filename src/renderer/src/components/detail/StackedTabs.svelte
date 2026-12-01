@@ -13,8 +13,6 @@
   import { app } from "../../lib/app.svelte";
   import { run } from "../../lib/host";
   import PaneEditor from "./PaneEditor.svelte";
-  import CanvasView from "./CanvasView.svelte";
-  import BaseView from "./BaseView.svelte";
 
   /** The width of a column's header strip. */
   const HEADER = 34;
@@ -25,6 +23,42 @@
   const width = $derived(Math.max(360, app.settings.editorLineWidth) + HEADER);
   const mode = $derived(app.paneMode("main"));
   let strip = $state<HTMLDivElement>();
+  let scrollLeft = $state(0);
+  let viewportWidth = $state(1200);
+
+  // Track horizontal scroll so only tabs near the viewport mount live CodeMirror editors.
+  $effect(() => {
+    const el = strip;
+    if (!el) return;
+    let raf = 0;
+    const sync = () => {
+      scrollLeft = el.scrollLeft;
+      viewportWidth = el.clientWidth || 1200;
+    };
+    const onScroll = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        sync();
+      });
+    };
+    sync();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      el.removeEventListener("scroll", onScroll);
+      observer.disconnect();
+    };
+  });
+
+  const mountRange = $derived.by(() => {
+    if (tabs.length <= 6) return { start: 0, end: tabs.length };
+    const start = Math.max(0, Math.floor(scrollLeft / width) - 1);
+    const end = Math.min(tabs.length, Math.ceil((scrollLeft + viewportWidth) / width) + 2);
+    return { start, end };
+  });
 
   // Keep the active tab's column in view, clear of the headers stacked at either
   // edge (every column's box spans the strip, so scrollIntoView can't be used).
@@ -70,12 +104,18 @@
         {#if tab.isDirty}<span class="dirty" aria-label="Unsaved changes"></span>{/if}
       </button>
       <div class="body">
-        {#if tab.path && isCanvas(tab.path)}
-          <CanvasView canvas={{ path: tab.path, title: tab.title, revision: app.vault?.canvas?.revision ?? 0 }} reportStats={isActive} />
-        {:else if tab.path && isBase(tab.path)}
-          <BaseView base={{ path: tab.path, title: tab.title, revision: app.vault?.base?.revision ?? 0 }} reportStats={isActive} />
-        {:else}
-          <PaneEditor id={"tab:" + tab.id} {mode} />
+        {#if isActive || (index >= mountRange.start && index < mountRange.end)}
+          {#if tab.path && isCanvas(tab.path)}
+            {#await import("./CanvasView.svelte") then { default: CanvasView }}
+              <CanvasView canvas={{ path: tab.path, title: tab.title, revision: app.vault?.canvas?.path === tab.path ? (app.vault?.canvas?.revision ?? 0) : 0 }} reportStats={isActive} />
+            {/await}
+          {:else if tab.path && isBase(tab.path)}
+            {#await import("./BaseView.svelte") then { default: BaseView }}
+              <BaseView base={{ path: tab.path, title: tab.title, revision: app.vault?.base?.path === tab.path ? (app.vault?.base?.revision ?? 0) : 0 }} reportStats={isActive} />
+            {/await}
+          {:else}
+            <PaneEditor id={"tab:" + tab.id} {mode} />
+          {/if}
         {/if}
       </div>
     </div>

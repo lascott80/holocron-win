@@ -151,12 +151,79 @@
   });
   const kindOf = (column: string): ColumnKind => kinds.get(column) ?? columnKind(column, rows, (key) => summaryKinds.get(key.toLowerCase()));
 
+  let debouncedSearch = $state("");
+  $effect(() => {
+    const value = search;
+    if (!value) {
+      debouncedSearch = "";
+      return;
+    }
+    const timer = setTimeout(() => {
+      debouncedSearch = value;
+    }, 120);
+    return () => clearTimeout(timer);
+  });
+
   const shown = $derived.by(() => {
     if (!view) return [];
-    const matching = searchRows(rows, columns, search, kindOf);
+    const matching = searchRows(rows, columns, debouncedSearch, kindOf);
     const sorted = sortRows(matching, view.sort, kindOf);
     return view.limit ? sorted.slice(0, view.limit) : sorted;
   });
+
+  const cardColumns = $derived(columns.filter((column) => column !== "file.name"));
+
+  // Virtualize large tables (> 120 rows) to avoid rendering 16k–30k DOM cells.
+  const TABLE_ROW_HEIGHT = 32;
+  const TABLE_VIRTUAL_THRESHOLD = 120;
+  const TABLE_OVERSCAN = 15;
+  let tableWrap = $state<HTMLDivElement>();
+  let tableScrollTop = $state(0);
+  let tableViewport = $state(700);
+
+  $effect(() => {
+    const el = tableWrap;
+    if (!el) return;
+    let raf = 0;
+    const sync = () => {
+      tableScrollTop = el.scrollTop;
+      tableViewport = el.clientHeight || 700;
+    };
+    const onScroll = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        sync();
+      });
+    };
+    sync();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      el.removeEventListener("scroll", onScroll);
+      observer.disconnect();
+    };
+  });
+
+  const tableVirtualized = $derived(!inline && shown.length > TABLE_VIRTUAL_THRESHOLD);
+  const tableRange = $derived.by(() => {
+    if (!tableVirtualized) return { start: 0, end: shown.length };
+    let start = Math.max(0, Math.floor(tableScrollTop / TABLE_ROW_HEIGHT) - TABLE_OVERSCAN);
+    let end = Math.min(shown.length, Math.ceil((tableScrollTop + tableViewport) / TABLE_ROW_HEIGHT) + TABLE_OVERSCAN);
+    if (editing) {
+      const idx = shown.findIndex((row) => row.path === editing!.path);
+      if (idx >= 0) {
+        if (idx < start) start = idx;
+        if (idx >= end) end = idx + 1;
+      }
+    }
+    return { start, end };
+  });
+  const visibleTableRows = $derived(tableVirtualized ? shown.slice(tableRange.start, tableRange.end) : shown);
+  const tableTopPad = $derived(tableVirtualized ? tableRange.start * TABLE_ROW_HEIGHT : 0);
+  const tableBottomPad = $derived(tableVirtualized ? Math.max(0, (shown.length - tableRange.end) * TABLE_ROW_HEIGHT) : 0);
 
   $effect(() => {
     if (inline || !reportStats) return;
@@ -313,14 +380,16 @@
 
   const dateFormat: Intl.DateTimeFormatOptions = { year: "numeric", month: "short", day: "numeric" };
   const timeFormat: Intl.DateTimeFormatOptions = { ...dateFormat, hour: "numeric", minute: "2-digit" };
+  const dateFormatter = new Intl.DateTimeFormat(undefined, dateFormat);
+  const timeFormatter = new Intl.DateTimeFormat(undefined, timeFormat);
 
   /** How a cell reads: dates and times in the user's locale, numbers as written, text as is. */
   function displayText(value: PropertyValue | number, kind: ColumnKind): string {
     if (isEmptyCell(value)) return "";
-    if (typeof value === "number") return kind === "datetime" || kind === "date" ? new Date(value).toLocaleString(undefined, timeFormat) : String(value);
+    if (typeof value === "number") return kind === "datetime" || kind === "date" ? timeFormatter.format(value) : String(value);
     if (kind === "date" || kind === "datetime") {
       const when = typeof value === "string" ? parseDateValue(value) : null;
-      if (when) return when.toLocaleString(undefined, kind === "datetime" || /[ T]\d{2}:\d{2}$/.test(String(value)) ? timeFormat : dateFormat);
+      if (when) return (kind === "datetime" || /[ T]\d{2}:\d{2}$/.test(String(value)) ? timeFormatter : dateFormatter).format(when);
     }
     return cellText(value, kind);
   }
@@ -485,7 +554,7 @@
       {/if}
     </div>
   {:else if view && view.type === "table"}
-    <div class="table-wrap">
+    <div class="table-wrap" bind:this={tableWrap}>
       <table class="table">
         <thead>
           <tr>
@@ -519,7 +588,10 @@
           </tr>
         </thead>
         <tbody>
-          {#each shown as row (row.path)}
+          {#if tableTopPad > 0}
+            <tr class="spacer" aria-hidden="true"><td colspan={columns.length + (inline ? 0 : 1)} style:height="{tableTopPad}px" style:padding="0" style:border="0"></td></tr>
+          {/if}
+          {#each visibleTableRows as row (row.path)}
             <tr>
               {#each columns as column (column)}
                 {@const kind = kindOf(column)}
@@ -563,6 +635,9 @@
           {:else}
             <tr><td class="none" colspan={columns.length + (inline ? 0 : 1)}>{loaded ? (search ? "No notes match the search." : "No notes match the filter.") : "Loading…"}</td></tr>
           {/each}
+          {#if tableBottomPad > 0}
+            <tr class="spacer" aria-hidden="true"><td colspan={columns.length + (inline ? 0 : 1)} style:height="{tableBottomPad}px" style:padding="0" style:border="0"></td></tr>
+          {/if}
         </tbody>
       </table>
     </div>
@@ -572,9 +647,9 @@
         <article class="card">
           <a class="card-title link" href="#{row.path}" title={row.path} onclick={(e) => openNote(e, row.path)} onauxclick={(e) => e.button === 1 && openNote(e, row.path)}>{row.title}</a>
           {#if row.preview}<p class="card-preview">{row.preview}</p>{/if}
-          {#if columns.some((column) => column !== "file.name")}
+          {#if cardColumns.length}
             <dl class="card-props">
-              {#each columns.filter((column) => column !== "file.name") as column (column)}
+              {#each cardColumns as column (column)}
                 {@const kind = kindOf(column)}
                 {@const value = cellValue(row, column)}
                 <dt>{columnLabel(column)}</dt>

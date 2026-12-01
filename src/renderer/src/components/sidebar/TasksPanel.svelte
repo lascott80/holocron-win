@@ -9,7 +9,11 @@
   import { app } from "../../lib/app.svelte";
   import { call, run } from "../../lib/host";
 
-  let notes = $state<NoteTasks[]>([]);
+  type DisplayNoteTasks = Omit<NoteTasks, "tasks"> & {
+    tasks: (NoteTasks["tasks"][number] & { label: string })[];
+  };
+
+  let notes = $state<DisplayNoteTasks[]>([]);
   let request = 0;
   let filter = $state("");
   let includeDone = $state(false);
@@ -30,17 +34,33 @@
     return { tag, words };
   });
 
+  let lastQueryKey = "";
   $effect(() => {
     void revision;
-    void root;
+    const queryKey = `${root}\0${parsed.tag ?? ""}\0${includeDone ? 1 : 0}`;
+    const immediate = queryKey !== lastQueryKey;
+    lastQueryKey = queryKey;
     const tag = parsed.tag;
     const done = includeDone;
-    const id = ++request;
-    call<NoteTasks[] | undefined>("allTasks", done, tag)
-      .then((result) => {
-        if (id === request) notes = result ?? [];
-      })
-      .catch((error: unknown) => console.error("[allTasks]", error));
+    const runFetch = () => {
+      const id = ++request;
+      call<NoteTasks[] | undefined>("allTasks", done, tag)
+        .then((result) => {
+          if (id === request) {
+            notes = (result ?? []).map((note) => ({
+              ...note,
+              tasks: note.tasks.map((task) => ({ ...task, label: plainText(task.text) || "(empty)" })),
+            }));
+          }
+        })
+        .catch((error: unknown) => console.error("[allTasks]", error));
+    };
+    if (immediate) {
+      runFetch();
+      return;
+    }
+    const timer = setTimeout(runFetch, 250);
+    return () => clearTimeout(timer);
   });
 
   const shown = $derived.by(() => {
@@ -125,7 +145,7 @@
               >
                 {#if task.done}✓{:else if task.status !== " "}{task.status}{/if}
               </button>
-              <button class="text" title="Line {task.line}" onclick={() => reveal(note, task.line)}>{plainText(task.text) || "(empty)"}</button>
+              <button class="text" title="Line {task.line}" onclick={() => reveal(note, task.line)}>{task.label}</button>
             </div>
           {/each}
         {/if}

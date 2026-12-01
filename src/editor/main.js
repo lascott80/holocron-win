@@ -49,7 +49,6 @@ import { paragraphSpacing } from "./typography.js";
 import { footnotes } from "./footnotes.js";
 import { headingNavigation } from "./headings.js";
 import { tidyNote } from "./tidy.js";
-import { exportHtml } from "./exporter.js";
 import {
   insertLink,
   setHeading,
@@ -664,7 +663,8 @@ function createEditor(parent, pane = "main") {
     },
 
     /** The note as a standalone HTML page for Export as PDF / HTML and Print (exporter.js). */
-    exportHtml(title) {
+    async exportHtml(title) {
+      const { exportHtml } = await import("./exporter.js");
       return exportHtml(view.state.doc.toString(), title);
     },
 

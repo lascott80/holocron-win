@@ -9,8 +9,6 @@
   import { run } from "../../lib/host";
   import { menu, type MenuEntry } from "../../lib/menu.svelte";
   import PaneEditor from "./PaneEditor.svelte";
-  import CanvasView from "./CanvasView.svelte";
-  import BaseView from "./BaseView.svelte";
 
   let { leaf }: { leaf: PaneLeaf } = $props();
 
@@ -63,9 +61,13 @@
   {#if info?.kind === "note"}
     <PaneEditor id={leaf.id} {mode} {linked} />
   {:else if info?.kind === "canvas" && info.path}
-    <CanvasView canvas={{ path: info.path, title: info.title, revision: info.revision }} reportStats={false} />
+    {#await import("./CanvasView.svelte") then { default: CanvasView }}
+      <CanvasView canvas={{ path: info.path, title: info.title, revision: info.revision }} reportStats={false} />
+    {/await}
   {:else if info?.kind === "base" && info.path}
-    <BaseView base={{ path: info.path, title: info.title, revision: info.revision }} reportStats={false} />
+    {#await import("./BaseView.svelte") then { default: BaseView }}
+      <BaseView base={{ path: info.path, title: info.title, revision: info.revision }} reportStats={false} />
+    {/await}
   {:else}
     <div class="empty">Nothing open here yet. Drop a note on the pane, or link it to the main editor.</div>
   {/if}

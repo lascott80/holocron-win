@@ -18,8 +18,11 @@
   interface Node extends SimulationNodeDatum {
     id: string;
     title: string;
+    titleLower: string;
+    shortTitle: string;
     missing: boolean;
     degree: number;
+    r: number;
   }
   type Link = SimulationLinkDatum<Node> & { source: Node; target: Node };
 
@@ -80,7 +83,19 @@
     nodes = [...keep].map((id) => {
       const node = byId.get(id)!;
       const old = previous.get(id);
-      return { id, title: node.title, missing: node.missing, degree: 0, x: old?.x, y: old?.y, vx: old?.vx, vy: old?.vy };
+      return {
+        id,
+        title: node.title,
+        titleLower: node.title.toLowerCase(),
+        shortTitle: node.title.length > 40 ? node.title.slice(0, 39) + "…" : node.title,
+        missing: node.missing,
+        degree: 0,
+        r: 3.5,
+        x: old?.x,
+        y: old?.y,
+        vx: old?.vx,
+        vy: old?.vy,
+      };
     });
     const index = new Map(nodes.map((node) => [node.id, node]));
     links = graph.edges
@@ -93,13 +108,14 @@
       neighbours.get(link.source.id)!.add(link.target.id);
       neighbours.get(link.target.id)!.add(link.source.id);
     }
+    for (const node of nodes) node.r = radius(node);
     counts = { nodes: nodes.length, links: links.length };
 
     simulation?.stop();
     simulation = forceSimulation<Node, Link>(nodes)
       .force("link", forceLink<Node, Link>(links).id((node) => node.id).distance(46).strength(0.6))
       .force("charge", forceManyBody<Node>().strength(-90).distanceMax(420))
-      .force("collide", forceCollide<Node>((node) => radius(node) + 3))
+      .force("collide", forceCollide<Node>((node) => node.r + 3))
       .force("center", forceCenter(0, 0))
       // A gentle pull to the middle keeps unlinked notes from drifting away.
       .force("x", forceX<Node>(0).strength(0.04))
@@ -107,7 +123,7 @@
       .alpha(previous.size ? 0.5 : 1)
       .on("tick", () => {
         if (!userMoved) fit();
-        draw();
+        scheduleDraw();
       });
     userMoved = false;
   }
@@ -170,8 +186,15 @@
   }
   let palette = colours();
 
-  function toScreen(node: Node) {
-    return { x: (node.x ?? 0) * view.k + view.x + size.width / 2, y: (node.y ?? 0) * view.k + view.y + size.height / 2 };
+  let drawRaf = 0;
+  let canvasBox: DOMRect | null = null;
+
+  function scheduleDraw() {
+    if (drawRaf) return;
+    drawRaf = requestAnimationFrame(() => {
+      drawRaf = 0;
+      draw();
+    });
   }
 
   function draw() {
@@ -184,48 +207,103 @@
     const focus = hovered ?? dragged;
     const lit = focus ? neighbours.get(focus.id) : null;
     const needle = query.trim().toLowerCase();
-    const matches = (node: Node) => !needle || node.title.toLowerCase().includes(needle);
-    const dimmed = (node: Node) => (focus ? node !== focus && !lit?.has(node.id) : !matches(node));
+    const ox = view.x + size.width / 2;
+    const oy = view.y + size.height / 2;
+    const k = view.k;
+    const rScale = Math.max(0.6, Math.min(k, 1.6));
+    const labelScale = Math.min(k, 1.6);
 
+    // Batch edges into at most 2 Canvas 2D stroke calls (inactive vs focused).
     context.lineWidth = 1;
+    context.globalAlpha = focus || needle ? 0.12 : 0.55;
+    context.strokeStyle = palette.link;
+    context.beginPath();
+    let hasActiveLink = false;
     for (const link of links) {
-      const a = toScreen(link.source);
-      const b = toScreen(link.target);
-      const active = focus && (link.source === focus || link.target === focus);
-      context.globalAlpha = active ? 0.95 : focus || needle ? 0.12 : 0.55;
-      context.strokeStyle = active ? palette.accent : palette.link;
+      if (focus && (link.source === focus || link.target === focus)) {
+        hasActiveLink = true;
+        continue;
+      }
+      context.moveTo((link.source.x ?? 0) * k + ox, (link.source.y ?? 0) * k + oy);
+      context.lineTo((link.target.x ?? 0) * k + ox, (link.target.y ?? 0) * k + oy);
+    }
+    context.stroke();
+    if (hasActiveLink) {
+      context.globalAlpha = 0.95;
+      context.strokeStyle = palette.accent;
       context.beginPath();
-      context.moveTo(a.x, a.y);
-      context.lineTo(b.x, b.y);
+      for (const link of links) {
+        if (link.source !== focus && link.target !== focus) continue;
+        context.moveTo((link.source.x ?? 0) * k + ox, (link.source.y ?? 0) * k + oy);
+        context.lineTo((link.target.x ?? 0) * k + ox, (link.target.y ?? 0) * k + oy);
+      }
       context.stroke();
     }
+
+    // Batch filled circles by (color, alpha) so thousands of nodes take ~4 fill calls.
+    const buckets: { color: string; alpha: number; items: Node[] }[] = [
+      { color: palette.node, alpha: 0.2, items: [] },
+      { color: palette.node, alpha: 1, items: [] },
+      { color: palette.accent, alpha: 0.2, items: [] },
+      { color: palette.accent, alpha: 1, items: [] },
+    ];
+    const missingNodes: { node: Node; dim: boolean }[] = [];
     for (const node of nodes) {
-      const p = toScreen(node);
-      const r = radius(node) * Math.max(0.6, Math.min(view.k, 1.6));
-      context.globalAlpha = dimmed(node) ? 0.2 : 1;
-      context.fillStyle = node.id === current || node === focus ? palette.accent : node.missing ? palette.background : palette.node;
-      context.beginPath();
-      context.arc(p.x, p.y, r, 0, Math.PI * 2);
-      context.fill();
-      if (node.missing) {
-        context.strokeStyle = palette.missing;
-        context.setLineDash([2, 2]);
-        context.stroke();
-        context.setLineDash([]);
+      const match = !needle || node.titleLower.includes(needle);
+      const dim = focus ? node !== focus && !lit?.has(node.id) : !match;
+      if (node.missing && node.id !== current && node !== focus) {
+        missingNodes.push({ node, dim });
+        continue;
       }
+      const isAccent = node.id === current || node === focus;
+      buckets[(isAccent ? 2 : 0) + (dim ? 0 : 1)]!.items.push(node);
     }
+    for (const bucket of buckets) {
+      if (!bucket.items.length) continue;
+      context.globalAlpha = bucket.alpha;
+      context.fillStyle = bucket.color;
+      context.beginPath();
+      for (const node of bucket.items) {
+        const px = (node.x ?? 0) * k + ox;
+        const py = (node.y ?? 0) * k + oy;
+        const r = node.r * rScale;
+        context.moveTo(px + r, py);
+        context.arc(px, py, r, 0, Math.PI * 2);
+      }
+      context.fill();
+    }
+    if (missingNodes.length) {
+      context.fillStyle = palette.background;
+      context.strokeStyle = palette.missing;
+      context.setLineDash([2, 2]);
+      for (const { node, dim } of missingNodes) {
+        const px = (node.x ?? 0) * k + ox;
+        const py = (node.y ?? 0) * k + oy;
+        const r = node.r * rScale;
+        context.globalAlpha = dim ? 0.2 : 1;
+        context.beginPath();
+        context.arc(px, py, r, 0, Math.PI * 2);
+        context.fill();
+        context.stroke();
+      }
+      context.setLineDash([]);
+    }
+
     // Labels: the hovered note and its neighbours, search matches, the open note,
     // and everything once zoomed in enough to read.
     context.font = '12px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
     context.textAlign = "center";
     context.textBaseline = "top";
     for (const node of nodes) {
-      const show = node === focus || lit?.has(node.id) || node.id === current || (needle && matches(node)) || (!focus && view.k >= 1.25) || (!focus && !needle && node.degree >= 8 && view.k >= 0.8);
+      const match = !needle || node.titleLower.includes(needle);
+      const show = node === focus || lit?.has(node.id) || node.id === current || (needle && match) || (!focus && k >= 1.25) || (!focus && !needle && node.degree >= 8 && k >= 0.8);
       if (!show) continue;
-      const p = toScreen(node);
-      context.globalAlpha = dimmed(node) ? 0.3 : 1;
+      const px = (node.x ?? 0) * k + ox;
+      const py = (node.y ?? 0) * k + oy;
+      const dim = focus ? node !== focus && !lit?.has(node.id) : !match;
+      context.globalAlpha = dim ? 0.3 : 1;
       context.fillStyle = node === focus ? palette.text : palette.label;
-      context.fillText(node.title.length > 40 ? node.title.slice(0, 39) + "…" : node.title, p.x, p.y + radius(node) * Math.min(view.k, 1.6) + 3);
+      context.fillText(node.shortTitle, px, py + node.r * labelScale + 3);
     }
     context.globalAlpha = 1;
   }
@@ -233,7 +311,7 @@
   // Redraw when the search changes (the simulation may have settled).
   $effect(() => {
     void query;
-    draw();
+    scheduleDraw();
   });
 
   onMount(() => {
@@ -245,11 +323,13 @@
       canvas.height = Math.round(size.height * ratio);
       canvas.style.width = `${size.width}px`;
       canvas.style.height = `${size.height}px`;
+      canvasBox = canvas.getBoundingClientRect();
       palette = colours();
       draw();
     });
     if (stage) observer.observe(stage);
     return () => {
+      if (drawRaf) cancelAnimationFrame(drawRaf);
       observer.disconnect();
       simulation?.stop();
     };
@@ -259,17 +339,22 @@
 
   function nodeAt(clientX: number, clientY: number): Node | null {
     if (!canvas) return null;
-    const box = canvas.getBoundingClientRect();
+    const box = canvasBox ?? (canvasBox = canvas.getBoundingClientRect());
     const x = clientX - box.left;
     const y = clientY - box.top;
+    const ox = view.x + size.width / 2;
+    const oy = view.y + size.height / 2;
+    const k = view.k;
     let best: Node | null = null;
-    let bestDistance = Infinity;
+    let bestDistSq = Infinity;
     for (const node of nodes) {
-      const p = toScreen(node);
-      const d = Math.hypot(p.x - x, p.y - y);
-      if (d < Math.max(8, radius(node) * view.k + 4) && d < bestDistance) {
+      const dx = (node.x ?? 0) * k + ox - x;
+      const dy = (node.y ?? 0) * k + oy - y;
+      const hit = Math.max(8, node.r * k + 4);
+      const distSq = dx * dx + dy * dy;
+      if (distSq < hit * hit && distSq < bestDistSq) {
         best = node;
-        bestDistance = d;
+        bestDistSq = distSq;
       }
     }
     return best;
@@ -279,6 +364,7 @@
   let pressed: { node: Node; x: number; y: number; moved: boolean } | null = null;
 
   function onPointerDown(event: PointerEvent) {
+    if (canvas) canvasBox = canvas.getBoundingClientRect();
     canvas?.setPointerCapture(event.pointerId);
     const node = nodeAt(event.clientX, event.clientY);
     if (node) {
@@ -303,14 +389,14 @@
       pan.moved = true;
       userMoved = true;
       view = { ...view, x: pan.x + event.clientX - pan.startX, y: pan.y + event.clientY - pan.startY };
-      draw();
+      scheduleDraw();
       return;
     }
     const node = nodeAt(event.clientX, event.clientY);
     if (node !== hovered) {
       hovered = node;
       if (canvas) canvas.style.cursor = node ? "pointer" : "grab";
-      draw();
+      scheduleDraw();
     }
   }
 
@@ -336,14 +422,14 @@
   function onWheel(event: WheelEvent) {
     event.preventDefault();
     if (!canvas) return;
-    const box = canvas.getBoundingClientRect();
+    const box = canvasBox ?? (canvasBox = canvas.getBoundingClientRect());
     const px = event.clientX - box.left - size.width / 2;
     const py = event.clientY - box.top - size.height / 2;
     userMoved = true;
     const k = Math.max(0.15, Math.min(4, view.k * Math.exp(-event.deltaY * 0.0015)));
     // Zoom about the pointer.
     view = { k, x: px - ((px - view.x) * k) / view.k, y: py - ((py - view.y) * k) / view.k };
-    draw();
+    scheduleDraw();
   }
 
   $effect(() => {

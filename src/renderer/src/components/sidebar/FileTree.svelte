@@ -162,23 +162,85 @@
     }
   }
 
+  let expandedSaveTimer: ReturnType<typeof setTimeout> | undefined;
+
   function setExpanded(next: Set<string>) {
     expanded = next;
-    try {
-      const folders = new Set<string>();
-      const collect = (nodes: TreeNode[]) => {
-        for (const node of nodes) {
-          if (!node.isDir) continue;
-          folders.add(node.path);
-          if (node.children) collect(node.children);
-        }
-      };
-      collect(app.tree);
-      localStorage.setItem(storageKey(root), JSON.stringify([...next].filter((path) => folders.has(path))));
-    } catch {
-      // Not important.
-    }
+    clearTimeout(expandedSaveTimer);
+    const saveRoot = root;
+    expandedSaveTimer = setTimeout(() => {
+      try {
+        const folders = new Set<string>();
+        const collect = (nodes: TreeNode[]) => {
+          for (const node of nodes) {
+            if (!node.isDir) continue;
+            folders.add(node.path);
+            if (node.children) collect(node.children);
+          }
+        };
+        collect(app.tree);
+        localStorage.setItem(storageKey(saveRoot), JSON.stringify([...expanded].filter((path) => folders.has(path))));
+      } catch {
+        // Not important.
+      }
+    }, 250);
   }
+
+  // MARK: Virtualization for large vaults (fixed 26px row + 1px gap = 27px stride)
+
+  const ROW_STRIDE = 27;
+  const VIRTUAL_THRESHOLD = 150;
+  const OVERSCAN = 15;
+  let scrollTop = $state(0);
+  let viewportHeight = $state(700);
+  let treeTop = $state(0);
+
+  $effect(() => {
+    const el = list;
+    const scroller = el?.closest<HTMLElement>(".scroll");
+    if (!el || !scroller) return;
+    let raf = 0;
+    const sync = () => {
+      scrollTop = scroller.scrollTop;
+      viewportHeight = scroller.clientHeight || 700;
+      treeTop = el.offsetTop - scroller.offsetTop;
+    };
+    const onScroll = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        sync();
+      });
+    };
+    sync();
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    const observer = new ResizeObserver(sync);
+    observer.observe(scroller);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      scroller.removeEventListener("scroll", onScroll);
+      observer.disconnect();
+    };
+  });
+
+  const virtualized = $derived(rows.length > VIRTUAL_THRESHOLD);
+  const visibleRange = $derived.by(() => {
+    if (!virtualized) return { start: 0, end: rows.length };
+    const relativeTop = Math.max(0, scrollTop - treeTop);
+    let start = Math.max(0, Math.floor(relativeTop / ROW_STRIDE) - OVERSCAN);
+    let end = Math.min(rows.length, Math.ceil((relativeTop + viewportHeight) / ROW_STRIDE) + OVERSCAN);
+    if (renaming) {
+      const idx = rows.findIndex((row) => row.node.path === renaming);
+      if (idx >= 0) {
+        if (idx < start) start = idx;
+        if (idx >= end) end = idx + 1;
+      }
+    }
+    return { start, end };
+  });
+  const visibleRows = $derived(virtualized ? rows.slice(visibleRange.start, visibleRange.end) : rows);
+  const topPad = $derived(virtualized ? visibleRange.start * ROW_STRIDE : 0);
+  const bottomPad = $derived(virtualized ? Math.max(0, (rows.length - visibleRange.end) * ROW_STRIDE) : 0);
 
   function setFolderExpanded(path: string, open: boolean) {
     if (expanded.has(path) === open) return;
@@ -203,7 +265,23 @@
       if (!expanded.has(ancestor)) missing.push(ancestor);
     }
     if (missing.length) setExpanded(new Set([...expanded, ...missing]));
-    void tick().then(() => rowElement(path)?.scrollIntoView({ block: "nearest" }));
+    void tick().then(() => {
+      const existing = rowElement(path);
+      if (existing) {
+        existing.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      if (!virtualized || !list) return;
+      const scroller = list.closest<HTMLElement>(".scroll");
+      const idx = rows.findIndex((row) => row.node.path === path);
+      if (!scroller || idx < 0) return;
+      const offset = list.offsetTop - scroller.offsetTop + idx * ROW_STRIDE;
+      if (offset < scroller.scrollTop) scroller.scrollTop = Math.max(0, offset - ROW_STRIDE);
+      else if (offset + ROW_STRIDE > scroller.scrollTop + scroller.clientHeight) {
+        scroller.scrollTop = offset + ROW_STRIDE - scroller.clientHeight + ROW_STRIDE;
+      }
+      scrollTop = scroller.scrollTop;
+    });
   }
 
   function rowElement(path: string) {
@@ -226,6 +304,7 @@
   $effect(() => () => {
     clearTimeout(pendingTimer);
     clearTimeout(expandTimer);
+    clearTimeout(expandedSaveTimer);
   });
 
   // MARK: Selection and keys
@@ -531,7 +610,8 @@
 
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="tree" role="tree" aria-label="Files" tabindex="0" bind:this={list} onkeydown={onKeydown}>
-    {#each rows as row (row.node.path)}
+    {#if topPad > 0}<div style:height="{topPad}px" aria-hidden="true"></div>{/if}
+    {#each visibleRows as row (row.node.path)}
       <FileRow
         node={row.node}
         depth={row.depth}
@@ -548,6 +628,7 @@
         oncancel={cancelRename}
       />
     {/each}
+    {#if bottomPad > 0}<div style:height="{bottomPad}px" aria-hidden="true"></div>{/if}
   </div>
 </div>
 
