@@ -85,9 +85,11 @@ describe("NoteDocument basics", () => {
     document.onTextChange = (text) => texts.push(text);
     document.onStateChange = () => states++;
     document.setText("abc"); // unchanged: nothing happens
-    document.setText("abcd");
-    expect(texts).toEqual(["abcd"]);
-    expect(states).toBeGreaterThan(0);
+    document.setText("abcd"); // clean → dirty: state changes once
+    document.setText("abcde"); // still dirty: text changes, no redundant state push
+    document.setText("abc"); // dirty → clean: state changes again
+    expect(texts).toEqual(["abcd", "abcde", "abc"]);
+    expect(states).toBe(2);
   });
 
   it("counts words and takes its title from the file name", () => {

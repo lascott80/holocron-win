@@ -168,16 +168,21 @@ export class Vault {
   allNotes: string[] = [];
   /** Vault paths of every other file (images, PDFs…). */
   attachments: string[] = [];
+  private attachmentLookup = new Attachments.AttachmentLookup([]);
   /** Vault paths of every JSON Canvas file (UI-45): neither notes nor attachments. */
   canvases: string[] = [];
+  private canvasLookup = new Attachments.AttachmentLookup([]);
   /** Bumped when a canvas changes on disk, so the viewer reloads it. */
   private canvasRevision = 0;
   /** Vault paths of every `.base` file (UI-46): like canvases, neither notes nor attachments. */
   bases: string[] = [];
+  private baseLookup = new Attachments.AttachmentLookup([]);
   /** Bumped when a base on show changes on disk, so the view reloads it. */
   private baseRevision = 0;
   readonly index = new VaultIndex();
   private resolver = new LinkResolver([]);
+  private templatesCache: { revision: number; folder: string; templates: string[] } | null = null;
+  private docStats = new Map<string, { created: number | null; modified: number | null }>();
 
   tabs: EditorTab[] = [];
   activeTabId: string | null = null;
@@ -302,7 +307,8 @@ export class Vault {
   close() {
     this.saveAll();
     this.closed = true;
-    for (const timer of [...this.autoTitleTimers.values(), ...this.missingTimers]) clearTimeout(timer);
+    for (const timer of [...this.autoTitleTimers.values(), ...this.headingTimers.values(), ...this.missingTimers]) clearTimeout(timer);
+    this.headingTimers.clear();
     if (this.liveIndexTimer) clearTimeout(this.liveIndexTimer);
     if (this.toastTimer) clearTimeout(this.toastTimer);
     for (const document of this.documents.values()) document.dispose();
@@ -320,12 +326,23 @@ export class Vault {
   reload(changedPaths: Iterable<string> = []) {
     const sort = this.settings.fileSort;
     const scan = scanVault(this.root, sort === "modified" || sort === "created");
-    this.attachments = scan.attachments;
-    this.canvases = scan.canvases;
-    this.bases = scan.bases;
+    if (!sameStringList(this.attachments, scan.attachments)) {
+      this.attachments = scan.attachments;
+      this.attachmentLookup = new Attachments.AttachmentLookup(scan.attachments);
+    }
+    if (!sameStringList(this.canvases, scan.canvases)) {
+      this.canvases = scan.canvases;
+      this.canvasLookup = new Attachments.AttachmentLookup(scan.canvases);
+    }
+    if (!sameStringList(this.bases, scan.bases)) {
+      this.bases = scan.bases;
+      this.baseLookup = new Attachments.AttachmentLookup(scan.bases);
+    }
     const changed = new Set(changedPaths);
+    for (const path of changed) this.docStats.delete(path);
     const treeChanged = !sameTree(scan.tree, this.tree);
     if (treeChanged) {
+      this.docStats.clear();
       this.tree = scan.tree;
       this.noteCount = scan.notes.length;
       this.allNotes = scan.notes;
@@ -477,7 +494,8 @@ export class Vault {
   openLink(rawTarget: string, inNewTab = false) {
     if (P.isViewerFile(LinkResolver.linkPath(rawTarget))) {
       // [[Board.canvas]] opens the canvas viewer (UI-45) and [[Tasks.base]] the Base view (UI-46), found like an attachment would be.
-      const path = Attachments.resolve(rawTarget, this.activeTab?.path ?? "", P.isBase(LinkResolver.linkPath(rawTarget)) ? this.bases : this.canvases);
+      const lookup = P.isBase(LinkResolver.linkPath(rawTarget)) ? this.baseLookup : this.canvasLookup;
+      const path = lookup.resolve(rawTarget, this.activeTab?.path ?? "");
       if (path !== null) this.open(path, inNewTab);
       else this.showError(`“${LinkResolver.linkPath(rawTarget)}” isn’t in this vault.`);
       return;
@@ -485,7 +503,7 @@ export class Vault {
     if (Attachments.isAttachmentTarget(rawTarget)) {
       // [[report.pdf]] opens the file, never creates "report.pdf.md".
       const from = this.activeTab?.path ?? "";
-      const path = Attachments.resolve(rawTarget, from, this.attachments);
+      const path = this.attachmentLookup.resolve(rawTarget, from);
       if (path !== null) this.options.openPath?.(this.abs(path));
       else this.showError(`“${LinkResolver.linkPath(rawTarget)}” isn’t in this vault.`);
       return;
@@ -601,13 +619,12 @@ export class Vault {
     return "ignoredSyncConflicts:" + this.root;
   }
 
-  private conflictCache: { revision: string; conflicts: SyncConflict[] } | null = null;
+  private conflictCache: { revision: number; conflicts: SyncConflict[] } | null = null;
 
   /** Conflict copies (Dropbox, OneDrive, Syncthing, Nextcloud) beside their notes, minus the ones kept on purpose. */
   syncConflicts(): SyncConflict[] {
-    const revision = `${this.treeRevision}:${this.indexRevision}`;
-    if (this.conflictCache?.revision !== revision) {
-      this.conflictCache = { revision, conflicts: findSyncConflicts([...this.index.allNotes.keys()], this.options.hostname ?? null) };
+    if (this.conflictCache?.revision !== this.treeRevision) {
+      this.conflictCache = { revision: this.treeRevision, conflicts: findSyncConflicts(this.allNotes, this.options.hostname ?? null) };
     }
     const ignored = new Set(this.options.store.get<string[]>(this.ignoredConflictsKey) ?? []);
     return this.conflictCache.conflicts.filter((conflict) => !ignored.has(conflict.copy));
@@ -1058,6 +1075,7 @@ export class Vault {
       this.scheduleHeadingCheck(document);
     };
     document.onExternalTextChange = (oldText, newText) => {
+      this.docStats.delete(path);
       for (const view of this.editorViews()) if (view.path === path) view.port.externalChange(path, oldText, newText);
       // Text from disk (or a rewrite) isn't the user renaming a heading.
       this.resetHeadingBaseline(document);
@@ -1066,6 +1084,7 @@ export class Vault {
     // The document's own path can change (rename); look it up at write time.
     document.onDidWrite = (previous, contents) => {
       const current = [...this.documents].find(([, candidate]) => candidate === document)?.[0] ?? path;
+      this.docStats.delete(current);
       this.recordVersion(current, previous, contents);
     };
   }
@@ -1318,7 +1337,7 @@ export class Vault {
   openLinkInSplit(rawTarget: string, direction: L.SplitDirection = "row") {
     const linkPath = LinkResolver.linkPath(rawTarget);
     const resolved = P.isViewerFile(linkPath)
-      ? Attachments.resolve(rawTarget, this.activeTab?.path ?? "", P.isBase(linkPath) ? this.bases : this.canvases)
+      ? (P.isBase(linkPath) ? this.baseLookup : this.canvasLookup).resolve(rawTarget, this.activeTab?.path ?? "")
       : this.resolveLink(rawTarget);
     if (resolved !== null) this.openInSplit(resolved, direction);
     else this.showError(`“${LinkResolver.linkPath(rawTarget)}” doesn’t exist yet.`);
@@ -1924,11 +1943,15 @@ export class Vault {
     const targetOf = (link: { target: string; kind: "wiki" | "markdown" }, source: string) =>
       LinkResolver.linkPath(link.target) === "" ? source : resolver.resolve(link, source);
     for (const source of new Set([...this.allNotes, ...texts.keys()])) {
+      // Cheap filter using the index BEFORE reading closed notes from disk.
+      const indexed = !texts.has(source) && !this.documents.has(source) ? this.index.info(source) : undefined;
+      if (indexed && !indexed.links.some((link) => link.target.includes("#") && targetOf(link, source) === notePath)) continue;
       const text = texts.get(source) ?? this.textFor(source);
       if (text === null) continue;
-      // Cheap filter: the index's links (a fresh parse for texts it hasn't seen).
-      const info = texts.has(source) ? parseNote(text) : (this.index.info(source) ?? parseNote(text));
-      if (!info.links.some((link) => /#/.test(link.target) && targetOf(link, source) === notePath)) continue;
+      if (!indexed) {
+        const info = parseNote(text);
+        if (!info.links.some((link) => link.target.includes("#") && targetOf(link, source) === notePath)) continue;
+      }
       const rewritten = rewriteFragmentLinks(text, (link) => {
         const target = link.path === "" ? source : link.kind === "wiki" ? resolver.resolveWiki(link.path) : resolver.resolveMarkdown(link.path, source);
         if (target !== notePath || !fragmentMatchesHeading(link.fragment, heading)) return null;
@@ -2338,8 +2361,17 @@ export class Vault {
     for (const sourceOld of sources) {
       const sourceNew = mapping.get(sourceOld) ?? sourceOld;
       const sourceMoves = mapping.has(sourceOld);
-      let text: string;
       const document = this.documents.get(sourceOld);
+      // Cheap filter using the index BEFORE reading closed notes from disk.
+      const indexed = document ? undefined : this.index.info(sourceOld);
+      if (indexed) {
+        const relevant = indexed.links.some((link) => {
+          const target = oldResolver.resolve(link, sourceOld);
+          return (target !== null && mapping.has(target)) || (sourceMoves && link.kind === "markdown");
+        });
+        if (!relevant) continue;
+      }
+      let text: string;
       if (document) text = document.text;
       else {
         try {
@@ -2348,13 +2380,14 @@ export class Vault {
           continue;
         }
       }
-      // Cheap filter using the index (or a fresh parse if not indexed yet).
-      const links = (this.index.info(sourceOld) ?? parseNote(text)).links;
-      const relevant = links.some((link) => {
-        const target = oldResolver.resolve(link, sourceOld);
-        return (target !== null && mapping.has(target)) || (sourceMoves && link.kind === "markdown");
-      });
-      if (!relevant) continue;
+      if (!indexed) {
+        const links = parseNote(text).links;
+        const relevant = links.some((link) => {
+          const target = oldResolver.resolve(link, sourceOld);
+          return (target !== null && mapping.has(target)) || (sourceMoves && link.kind === "markdown");
+        });
+        if (!relevant) continue;
+      }
 
       const newFolder = P.dirname(sourceNew);
       const rewritten = rewriteLinks(text, (target) => {
@@ -2391,7 +2424,7 @@ export class Vault {
    */
   resolveAsset(kind: string, target: string, fromNote: string): string | null {
     if (kind === "relative" && target.includes(":")) return null; // not a local path
-    const path = Attachments.resolve(target, fromNote, this.attachments);
+    const path = this.attachmentLookup.resolve(target, fromNote);
     if (path === null || !isServableAsset(path)) return null;
     const file = this.abs(path);
     return this.contains(file) ? file : null;
@@ -2427,7 +2460,8 @@ export class Vault {
    * for each (notes get a [[link]], images an embed).
    */
   importFiles(files: string[]): string[] {
-    const texts: string[] = [];
+    const added: string[] = [];
+    let copied = false;
     for (const file of files) {
       let path: string;
       if (this.contains(file)) {
@@ -2438,15 +2472,16 @@ export class Vault {
           const base = ext ? nodePath.basename(file, "." + ext) : nodePath.basename(file);
           path = this.uniquePath(base, ext, this.attachmentFolderFor(this.activeTab?.path));
           fsx.copy(file, this.abs(path));
+          copied = true;
         } catch (error) {
           this.showError(`Couldn’t add “${nodePath.basename(file)}”: ${message(error)}`);
           continue;
         }
       }
-      this.reload();
-      texts.push(P.isNote(path) ? `[[${P.withoutExtension(path)}]]` : Attachments.linkText(path, this.attachments));
+      added.push(path);
     }
-    return texts;
+    if (copied) this.reload();
+    return added.map((path) => (P.isNote(path) ? `[[${P.withoutExtension(path)}]]` : Attachments.linkText(path, this.attachments)));
   }
 
   // MARK: Attachment housekeeping
@@ -2483,13 +2518,13 @@ export class Vault {
    * frontmatter. Null for files that aren't notes in this vault.
    */
   notePreview(file: string, lines: number): { path: string; text: string } | null {
-    const wanted = file.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
-    const path = this.allNotes.find((note) => note.toLowerCase() === wanted);
-    if (path === undefined) return null;
+    const wanted = file.replace(/\\/g, "/").replace(/^\/+/, "");
+    const path = this.resolver.findPath(wanted);
+    if (path === null) return null;
     const text = this.textFor(path);
     if (text === null) return null;
     const body = text.replace(/^﻿?---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, "");
-    return { path, text: body.split(/\r?\n/).slice(0, lines).join("\n") };
+    return { path, text: firstLines(body, lines) };
   }
 
   // MARK: Bases (UI-46)
@@ -3249,9 +3284,14 @@ export class Vault {
   get templates(): string[] {
     const folder = this.templatesFolder;
     if (!folder) return [];
-    return this.allNotes
+    if (this.templatesCache?.revision === this.treeRevision && this.templatesCache.folder === folder) {
+      return this.templatesCache.templates;
+    }
+    const templates = this.allNotes
       .filter((path) => path.startsWith(folder + "/"))
       .sort((a, b) => P.naturalCompare(P.basename(a), P.basename(b)));
+    this.templatesCache = { revision: this.treeRevision, folder, templates };
+    return templates;
   }
 
   private readTemplate(path: string, title: string) {
@@ -3517,12 +3557,21 @@ export class Vault {
   private docView(path: string, document: NoteDocument): DocView {
     let created: number | null = null;
     let modified: number | null = null;
-    try {
-      const stat = fs.statSync(document.file);
-      created = stat.birthtimeMs;
-      modified = stat.mtimeMs;
-    } catch {
-      // Missing on disk.
+    if (!document.isMissingOnDisk) {
+      let cached = this.docStats.get(path);
+      if (!cached) {
+        try {
+          const stat = fs.statSync(document.file);
+          cached = { created: stat.birthtimeMs, modified: stat.mtimeMs };
+          this.docStats.set(path, cached);
+        } catch {
+          // Missing on disk.
+        }
+      }
+      if (cached) {
+        created = cached.created;
+        modified = cached.modified;
+      }
     }
     return {
       path,
@@ -3808,4 +3857,28 @@ export function scanVault(root: string, withTimes = false): { tree: TreeNode[]; 
   flatten(tree);
   attachments.sort(P.naturalCompare);
   return { tree, notes, attachments, canvases, bases };
+}
+
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/** First `limit` lines of `text`, normalised to LF without splitting the whole string. */
+function firstLines(text: string, limit: number): string {
+  if (limit <= 0) return "";
+  const out: string[] = [];
+  let start = 0;
+  while (out.length < limit) {
+    const nl = text.indexOf("\n", start);
+    if (nl < 0) {
+      out.push(text.slice(start));
+      break;
+    }
+    const end = nl > start && text.charCodeAt(nl - 1) === 13 ? nl - 1 : nl;
+    out.push(text.slice(start, end));
+    start = nl + 1;
+  }
+  return out.join("\n");
 }

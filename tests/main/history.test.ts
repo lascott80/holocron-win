@@ -3,7 +3,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HISTORY_INTERVAL, HISTORY_MAX_AGE, HISTORY_MAX_PER_NOTE, historyFolder, NoteHistory } from "../../src/main/history";
 import { recordingEditor, TempVault } from "./helpers";
 
@@ -80,6 +80,25 @@ describe("NoteHistory", () => {
   it("puts each vault's history in its own folder", () => {
     expect(historyFolder(folder, "C:\\A")).not.toBe(historyFolder(folder, "C:\\B"));
     expect(historyFolder(folder, "c:\\a")).toBe(historyFolder(folder, "C:\\A"));
+  });
+
+  it("avoids statSync on record and skips readdirSync on coalesced writes", () => {
+    const time = clock();
+    const history = new NoteHistory(path.join(folder, "v"), time.now);
+    const statSpy = vi.spyOn(fs, "statSync");
+    const readdirSpy = vi.spyOn(fs, "readdirSync");
+    try {
+      history.record("A.md", "start\n", "one\n");
+      expect(statSpy).not.toHaveBeenCalled();
+      readdirSpy.mockClear();
+      time.advance(1000);
+      history.record("A.md", "one\n", "two\n");
+      expect(statSpy).not.toHaveBeenCalled();
+      expect(readdirSpy).not.toHaveBeenCalled();
+    } finally {
+      statSpy.mockRestore();
+      readdirSpy.mockRestore();
+    }
   });
 });
 

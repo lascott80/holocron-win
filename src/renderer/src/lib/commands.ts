@@ -430,17 +430,29 @@ for (const command of commands) {
 
 interface HotkeyState {
   overrides: HotkeyMap;
+  key: string;
   map: HotkeyMap;
   bindings: HotkeyBinding[];
+  editor: { key: string; command: string }[];
 }
 let hotkeyState: HotkeyState | null = null;
 
 /** The effective map and winners for the current overrides (recomputed when the setting changes). */
 function hotkeys(): HotkeyState {
   const overrides = app.settings.hotkeys;
-  if (hotkeyState?.overrides !== overrides) {
-    hotkeyState = { overrides, map: effectiveHotkeys(defaultHotkeys, overrides), bindings: resolveBindings(defaultHotkeys, overrides, extraKeys) };
+  if (hotkeyState?.overrides === overrides) return hotkeyState;
+  const key = JSON.stringify(overrides);
+  if (hotkeyState && hotkeyState.key === key) {
+    hotkeyState.overrides = overrides;
+    return hotkeyState;
   }
+  const map = effectiveHotkeys(defaultHotkeys, overrides);
+  const bindings = resolveBindings(defaultHotkeys, overrides, extraKeys);
+  const editor = bindings.flatMap(({ id, key: bound }) => {
+    const command = commandById.get(id);
+    return command?.editorKey ? [{ key: toCodeMirrorKey(bound), command: command.editorCommand ?? id }] : [];
+  });
+  hotkeyState = { overrides, key, map, bindings, editor };
   return hotkeyState;
 }
 
@@ -456,10 +468,7 @@ export function boundHotkeys(): HotkeyBinding[] {
 
 /** The bindings the editor's own keymap should hold, in CodeMirror spelling. */
 export function editorHotkeys(): { key: string; command: string }[] {
-  return boundHotkeys().flatMap(({ id, key }) => {
-    const command = commandById.get(id);
-    return command?.editorKey ? [{ key: toCodeMirrorKey(key), command: command.editorCommand ?? id }] : [];
-  });
+  return hotkeys().editor;
 }
 
 /** Settings › Hotkeys: every rebindable command, grouped by menu (then by `group`, then "Other"). */

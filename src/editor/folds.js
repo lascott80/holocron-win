@@ -11,13 +11,13 @@ const FOLDABLE_CALLOUT = /^\s*>\s*\[![\w-]+\]([+-])/;
 const DETAILS_OPEN = /^\s*<details(\s[^>]*)?>/i;
 const DETAILS_CLOSE = /<\/details>\s*$/i;
 
-/**
- * Foldable regions: { header (line start), bodyFrom, bodyTo, startsFolded }.
- * The body is the lines after the header (for <details>, through the
- * closing tag).
- */
-export function foldableRegions(doc) {
+const foldableCache = new WeakMap();
+
+function foldableInfo(doc) {
+  let cached = foldableCache.get(doc);
+  if (cached) return cached;
   const regions = [];
+  const byHeader = new Map();
   let fence = null;
   for (let n = 1; n <= doc.lines; n++) {
     const line = doc.line(n);
@@ -35,7 +35,9 @@ export function foldableRegions(doc) {
       let last = n;
       while (last + 1 <= doc.lines && /^\s*>/.test(doc.line(last + 1).text)) last++;
       if (last > n) {
-        regions.push({ header: line.from, bodyFrom: doc.line(n + 1).from, bodyTo: doc.line(last).to, startsFolded: callout[1] === "-" });
+        const region = { header: line.from, bodyFrom: doc.line(n + 1).from, bodyTo: doc.line(last).to, startsFolded: callout[1] === "-" };
+        regions.push(region);
+        byHeader.set(region.header, region);
       }
       n = last;
       continue;
@@ -49,17 +51,30 @@ export function foldableRegions(doc) {
       let headerLine = n;
       if (!/<summary>/i.test(line.text) && n + 1 < end && /<summary>/i.test(doc.line(n + 1).text)) headerLine = n + 1;
       if (end > headerLine) {
-        regions.push({
+        const region = {
           header: doc.line(headerLine).from,
           bodyFrom: doc.line(headerLine + 1).from,
           bodyTo: doc.line(end).to,
           startsFolded: !/\bopen\b/i.test(details[1] ?? ""),
-        });
+        };
+        regions.push(region);
+        byHeader.set(region.header, region);
       }
       n = end;
     }
   }
-  return regions;
+  cached = { regions, byHeader };
+  foldableCache.set(doc, cached);
+  return cached;
+}
+
+/**
+ * Foldable regions: { header (line start), bodyFrom, bodyTo, startsFolded }.
+ * The body is the lines after the header (for <details>, through the
+ * closing tag).
+ */
+export function foldableRegions(doc) {
+  return foldableInfo(doc).regions;
 }
 
 /** Header positions currently folded. */
@@ -103,8 +118,7 @@ const foldDecorations = StateField.define({
 export function foldStatus(state, pos) {
   const folded = state.field(foldedHeaders, false);
   if (!folded) return null;
-  const region = foldableRegions(state.doc).find((r) => r.header === pos);
-  if (!region) return null;
+  if (!foldableInfo(state.doc).byHeader.has(pos)) return null;
   return { folded: folded.has(pos) };
 }
 

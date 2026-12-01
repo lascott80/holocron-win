@@ -401,4 +401,9 @@ export class LinkResolver {
   resolve(link: Pick<Link, "target" | "kind">, sourcePath: string): string | null {
     return link.kind === "wiki" ? this.resolveWiki(link.target) : this.resolveMarkdown(link.target, sourcePath);
   }
+
+  /** Finds a note path matching `path` ignoring case in O(1), or null. */
+  findPath(path: string): string | null {
+    return this.paths.has(path) ? path : this.lowercasedPaths.get(path.toLowerCase()) ?? null;
+  }
 }

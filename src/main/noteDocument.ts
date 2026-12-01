@@ -88,11 +88,12 @@ export class NoteDocument {
   /** Sets the text from the editor. */
   setText(text: string) {
     if (text === this._text) return;
+    const wasDirty = this._isDirty;
     this._text = text;
     this._isDirty = text !== this._savedText;
     if (this._isDirty) this.scheduleSave();
     this.onTextChange?.(text);
-    this.changed();
+    if (this._isDirty !== wasDirty) this.changed();
   }
 
   // MARK: Saving

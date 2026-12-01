@@ -55,22 +55,33 @@ export class NoteHistory {
     try {
       const folder = this.noteFolder(notePath);
       const now = this.now().getTime();
-      const existing = this.list(notePath);
       const latest = this.latest.get(notePath);
+      if (latest && now - latest.date < HISTORY_INTERVAL) {
+        // Coalesce into this session's newest snapshot: count and age don't grow, so skip listing & pruning.
+        this.write(folder, notePath, latest.id, next);
+        return;
+      }
+      const existing = this.listIds(folder);
+      const added: { id: string; date: number }[] = [];
       if (!latest && previous !== null && previous !== next) {
         const newest = existing[0];
         const newestText = newest ? this.readFile(folder, newest.id) : null;
-        if (newestText !== previous) this.write(folder, notePath, String(Math.max(now - 1, (newest ? newest.date : 0) + 1)), previous);
+        if (newestText !== previous) {
+          const baseDate = Math.max(now - 1, (newest ? newest.date : 0) + 1);
+          const baseId = String(baseDate);
+          this.write(folder, notePath, baseId, previous);
+          added.push({ id: baseId, date: baseDate });
+        }
       }
-      let id = String(now);
-      if (latest && now - latest.date < HISTORY_INTERVAL) {
-        id = latest.id; // coalesce into this session's newest snapshot
-      } else if (existing.some((version) => version.id === id)) {
-        id = String(now + 1);
+      let nextDate = now;
+      if (existing.some((version) => version.id === String(nextDate)) || added.some((version) => version.id === String(nextDate))) {
+        nextDate = now + 1;
       }
+      const id = String(nextDate);
       this.write(folder, notePath, id, next);
-      this.latest.set(notePath, { id, date: latest && id === latest.id ? latest.date : now });
-      this.prune(folder, now);
+      added.push({ id, date: nextDate });
+      this.latest.set(notePath, { id, date: now });
+      this.prune(folder, now, [...added, ...existing].sort((a, b) => b.date - a.date));
     } catch (error) {
       console.warn("Couldn’t record a note version:", error);
     }
@@ -80,6 +91,22 @@ export class NoteHistory {
     writeAtomic(path.join(folder, `${id}.md`), text);
     const marker = path.join(folder, "path.txt");
     if (!fs.existsSync(marker)) writeAtomic(marker, notePath);
+  }
+
+  /** Snapshot ids and timestamps from filenames alone (no statSync calls). */
+  private listIds(folder: string): { id: string; date: number }[] {
+    let names: string[];
+    try {
+      names = fs.readdirSync(folder);
+    } catch {
+      return [];
+    }
+    const versions: { id: string; date: number }[] = [];
+    for (const name of names) {
+      const match = /^(\d+)\.md$/.exec(name);
+      if (match) versions.push({ id: match[1], date: Number(match[1]) });
+    }
+    return versions.sort((a, b) => b.date - a.date);
   }
 
   /** The note's snapshots, newest first. */
@@ -131,21 +158,22 @@ export class NoteHistory {
           if (name !== "path.txt") fs.renameSync(path.join(from, name), path.join(to, name));
         }
         fs.rmSync(from, { recursive: true, force: true });
+        this.latest.delete(oldPath);
+        this.latest.delete(newPath);
       } else {
         fs.renameSync(from, to);
+        const latest = this.latest.get(oldPath);
+        this.latest.delete(oldPath);
+        if (latest) this.latest.set(newPath, latest);
       }
       writeAtomic(path.join(to, "path.txt"), newPath);
-      const latest = this.latest.get(oldPath);
-      this.latest.delete(oldPath);
-      if (latest) this.latest.set(newPath, latest);
     } catch (error) {
       console.warn("Couldn’t move a note’s history:", error);
     }
   }
 
   /** Drops old snapshots and keeps the newest HISTORY_MAX_PER_NOTE. */
-  private prune(folder: string, now: number) {
-    const versions = this.list(path.basename(folder) === "" ? "" : this.pathOf(folder));
+  private prune(folder: string, now: number, versions: { id: string; date: number }[] = this.listIds(folder)) {
     versions.forEach((version, index) => {
       if (index >= HISTORY_MAX_PER_NOTE || now - version.date > HISTORY_MAX_AGE) {
         try {
@@ -155,14 +183,6 @@ export class NoteHistory {
         }
       }
     });
-  }
-
-  private pathOf(folder: string): string {
-    try {
-      return fs.readFileSync(path.join(folder, "path.txt"), "utf8");
-    } catch {
-      return "";
-    }
   }
 
   /** Removes every snapshot of this vault (Settings › Clear history). */

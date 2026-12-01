@@ -396,8 +396,10 @@ function createEditor(parent, pane = "main") {
 
   const view = new EditorView({ state: createState(""), parent });
   const savedStates = new Map();
+  let lastHotkeysKey = null;
+  let lastAppearanceKey = null;
 
-  // ---------- API called from Swift ----------
+  // ---------- API called from host ----------
 
   const api = {
     /**
@@ -406,7 +408,11 @@ function createEditor(parent, pane = "main") {
      * Takes effect at once, in saved states too.
      */
     setHotkeys(entries) {
-      currentHotkeys = hotkeyKeymap(Array.isArray(entries) ? entries : defaultEditorHotkeys);
+      const list = Array.isArray(entries) ? entries : defaultEditorHotkeys;
+      const key = list.map((e) => `${e.key}=${e.command}`).join("\0");
+      if (key === lastHotkeysKey) return;
+      lastHotkeysKey = key;
+      currentHotkeys = hotkeyKeymap(list);
       syncMode();
     },
 
@@ -516,7 +522,9 @@ function createEditor(parent, pane = "main") {
 
     /** Dims all but the current paragraph and keeps the cursor centred. */
     setFocusMode(on) {
-      focusModeOn = Boolean(on);
+      const next = Boolean(on);
+      if (next === focusModeOn) return;
+      focusModeOn = next;
       syncMode();
       if (focusModeOn) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: "center" }) });
     },
@@ -535,13 +543,20 @@ function createEditor(parent, pane = "main") {
 
     /** Applies colours and typography: `vars` are --hc-* CSS properties. */
     setAppearance(vars, mode) {
+      const appearanceKey = `${mode}:${JSON.stringify(vars)}`;
+      if (appearanceKey === lastAppearanceKey) return;
+      lastAppearanceKey = appearanceKey;
       const root = document.documentElement;
-      for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
-      root.classList.toggle("hc-light", mode === "light");
-      root.classList.toggle("hc-dark", mode !== "light");
-      root.style.colorScheme = mode === "light" ? "light" : "dark";
+      for (const [name, value] of Object.entries(vars)) {
+        if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
+      }
+      const isLight = mode === "light";
+      root.classList.toggle("hc-light", isLight);
+      root.classList.toggle("hc-dark", !isLight);
+      const scheme = isLight ? "light" : "dark";
+      if (root.style.colorScheme !== scheme) root.style.colorScheme = scheme;
       // The key changes with the mode, theme or accent, so diagrams redraw in the new colours.
-      view.dispatch({ effects: setMermaidTheme.of(`${mode === "light" ? "light" : "dark"}:${vars["--hc-theme"] ?? ""}:${vars["--hc-accent"] ?? ""}`) });
+      view.dispatch({ effects: setMermaidTheme.of(`${scheme}:${vars["--hc-theme"] ?? ""}:${vars["--hc-accent"] ?? ""}`) });
       view.requestMeasure();
     },
 

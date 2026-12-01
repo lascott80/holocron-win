@@ -142,8 +142,7 @@ class AppStore {
     });
 
     host.onState((state) => {
-      this.state = state;
-      this.loaded = true;
+      this.applyState(state);
       // The focused pane closed (or the vault changed): commands go back to the primary pane.
       const layout = state.vault?.layout;
       const tabs = state.vault?.tabs ?? [];
@@ -183,10 +182,31 @@ class AppStore {
       host.postEditor(message);
     };
     void call<AppState>("getState").then((state) => {
-      this.state = state;
-      this.loaded = true;
+      this.applyState(state);
     });
     void call<TreeNode[]>("getTree").then((tree) => (this.tree = tree));
+  }
+
+  /**
+   * Reconciles a pushed AppState snapshot onto `this.state` in place so
+   * unchanged fields (`settings`, `snippets`, `isDark`…) keep stable Svelte 5
+   * signals and don't trigger redundant theme/hotkey/editor effects.
+   */
+  private applyState(next: AppState) {
+    const cur = this.state;
+    cur.vault = next.vault;
+    cur.recentVaults = next.recentVaults;
+    if (!sameJson(cur.settings, next.settings)) cur.settings = next.settings;
+    if (cur.errorMessage !== next.errorMessage) cur.errorMessage = next.errorMessage;
+    if (cur.version !== next.version) cur.version = next.version;
+    if (cur.isDark !== next.isDark) cur.isDark = next.isDark;
+    if (!sameJson(cur.update, next.update)) cur.update = next.update;
+    if (cur.quickCapture.registered !== next.quickCapture.registered || cur.quickCapture.error !== next.quickCapture.error) {
+      cur.quickCapture = next.quickCapture;
+    }
+    if (!sameJson(cur.spelling, next.spelling)) cur.spelling = next.spelling;
+    if (!sameSnippets(cur.snippets, next.snippets)) cur.snippets = next.snippets;
+    this.loaded = true;
   }
 
   /** An editor got focus: commands and the status bar follow it from now on; main remembers the layout's focused pane. */
@@ -421,4 +441,12 @@ async function copyDiagram(diagram: HTMLElement | null) {
   } catch (error) {
     console.warn("Copy image failed:", error);
   }
+}
+
+function sameJson(a: unknown, b: unknown): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
+}
+
+function sameSnippets(a: AppState["snippets"], b: AppState["snippets"]): boolean {
+  return a.length === b.length && a.every((item, i) => item.name === b[i]!.name && item.enabled === b[i]!.enabled && item.css === b[i]!.css);
 }

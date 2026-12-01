@@ -280,8 +280,21 @@ const revealSpansField = StateField.define({
 
 /** Switches the reveal mode for this and every later editor state. */
 export function setRevealMode(view, mode) {
-  revealSpans = mode === "span";
-  view.dispatch({ effects: setRevealSpans.of(revealSpans) });
+  const next = mode === "span";
+  revealSpans = next;
+  if (view.state.field(revealSpansField, false) === next) return;
+  view.dispatch({ effects: setRevealSpans.of(next) });
+}
+
+/** Per-document cache for full-doc scans (reference link defs, footnotes). */
+const docMetaCache = new WeakMap();
+function docMeta(doc) {
+  let meta = docMetaCache.get(doc);
+  if (!meta) {
+    meta = { definitions: null, firstDefinition: undefined, footnoteNumbers: null };
+    docMetaCache.set(doc, meta);
+  }
+  return meta;
 }
 
 function buildDecorations(view) {
@@ -345,35 +358,36 @@ function buildDecorations(view) {
     return false;
   };
 
-  // Reference link definitions ([ref]: url) and footnote numbers, found once.
-  let definitions = null;
+  // Reference link definitions ([ref]: url) and footnote numbers, cached per doc version.
+  const meta = docMeta(doc);
   const linkDefinitions = () => {
-    if (definitions) return definitions;
-    definitions = new Map();
-    for (const match of doc.toString().matchAll(/^ {0,3}\[([^\]^][^\]]*)\]:\s*<?(\S+?)>?(?:\s+["'(].*)?$/gm)) {
-      const key = match[1].trim().toLowerCase();
-      if (!definitions.has(key)) definitions.set(key, match[2]);
+    if (!meta.definitions) {
+      const definitions = new Map();
+      for (const match of doc.toString().matchAll(/^ {0,3}\[([^\]^][^\]]*)\]:\s*<?(\S+?)>?(?:\s+["'(].*)?$/gm)) {
+        const key = match[1].trim().toLowerCase();
+        if (!definitions.has(key)) definitions.set(key, match[2]);
+      }
+      meta.definitions = definitions;
     }
-    return definitions;
+    return meta.definitions;
   };
   // The first footnote definition gets a "Footnotes" heading in reading view.
-  let firstDefinition;
   const firstFootnoteLine = () => {
-    if (firstDefinition === undefined) {
+    if (meta.firstDefinition === undefined) {
       const match = /^\[\^[^\]]+\]:/m.exec(doc.toString());
-      firstDefinition = match ? doc.lineAt(match.index).number : null;
+      meta.firstDefinition = match ? doc.lineAt(match.index).number : null;
     }
-    return firstDefinition;
+    return meta.firstDefinition;
   };
-  let footnoteNumbers = null;
   const footnoteNumber = (label) => {
-    if (!footnoteNumbers) {
-      footnoteNumbers = new Map();
+    if (!meta.footnoteNumbers) {
+      const footnoteNumbers = new Map();
       for (const match of doc.toString().matchAll(/\[\^([^\]\s]+)\](?!:)/g)) {
         if (!footnoteNumbers.has(match[1])) footnoteNumbers.set(match[1], footnoteNumbers.size + 1);
       }
+      meta.footnoteNumbers = footnoteNumbers;
     }
-    return footnoteNumbers.get(label) ?? "?";
+    return meta.footnoteNumbers.get(label) ?? "?";
   };
 
   const htmlTags = []; // inline HTML tags in the range being scanned
@@ -573,7 +587,8 @@ function buildDecorations(view) {
               Decoration.line({ class: "cm-list-line", attributes: { style: `--hc-hang: ${hang}; padding-left: var(--hc-hang); text-indent: calc(-1 * var(--hc-hang))` } }).range(line.from),
             );
             // Continuation lines of this item (not its nested items) line up with its text.
-            const lastLine = doc.lineAt(Math.max(item.from, item.to - 1)).number;
+            const visibleLast = doc.lineAt(to).number;
+            const lastLine = Math.min(doc.lineAt(Math.max(item.from, item.to - 1)).number, visibleLast);
             for (let n = line.number + 1; n <= lastLine; n++) {
               const next = doc.line(n);
               const offset = next.text.search(/\S/);

@@ -3,7 +3,7 @@
 // rename and move). Pure rewriter rules are covered in tests/core.
 
 import fs from "node:fs";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lineOfFragment, linkFragment, type Vault } from "../../src/main/vault";
 import { TempVault, recordingEditor } from "./helpers";
 
@@ -253,5 +253,19 @@ describe("Rewriting links across the vault", () => {
     const before = fs.statSync(temp.abs("Other.md")).mtimeMs;
     vault.rename("Lore/Kyber.md", "Kyber Prime");
     expect(fs.statSync(temp.abs("Other.md")).mtimeMs).toBe(before);
+  });
+
+  it("skips reading unrelated indexed notes from disk on rename", async () => {
+    temp.write("Unrelated.md", "No links here\n");
+    vault.reload();
+    await vault.indexingFinished();
+    const readSpy = vi.spyOn(fs, "readFileSync");
+    try {
+      vault.rename("Lore/Kyber.md", "Kyber Prime");
+      const readUnrelated = readSpy.mock.calls.some(([target]) => String(target).endsWith("Unrelated.md"));
+      expect(readUnrelated).toBe(false);
+    } finally {
+      readSpy.mockRestore();
+    }
   });
 });

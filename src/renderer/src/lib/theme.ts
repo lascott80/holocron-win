@@ -156,12 +156,20 @@ export function applySnippets(snippets: SnippetView[]) {
   }
 }
 
+let lastThemeVars: Record<string, string> | null = null;
+let lastThemeMeta = "";
+
 /** Applies every variable to <html> and switches the light/dark classes. */
 export function applyTheme(isDark: boolean, settings: Settings) {
   const root = document.documentElement;
-  for (const [name, value] of Object.entries({ ...chromeVariables(isDark, settings), ...editorVariables(isDark, settings) })) {
-    root.style.setProperty(name, value);
+  const vars = { ...chromeVariables(isDark, settings), ...editorVariables(isDark, settings) };
+  for (const [name, value] of Object.entries(vars)) {
+    if (lastThemeVars?.[name] !== value) root.style.setProperty(name, value);
   }
+  lastThemeVars = vars;
+  const meta = `${isDark ? 1 : 0}:${settings.darkImages}:${settings.codeLineNumbers ? 1 : 0}:${settings.showHeadingTrail ? 1 : 0}`;
+  if (meta === lastThemeMeta) return;
+  lastThemeMeta = meta;
   root.classList.toggle("hc-dark", isDark);
   root.classList.toggle("hc-light", !isDark);
   root.style.colorScheme = isDark ? "dark" : "light";
