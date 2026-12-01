@@ -13,6 +13,7 @@ export { themes, darkThemes, lightThemes, themeById, type Theme } from "@shared/
 export const accents = crystals;
 
 export const UI_FONT = "'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif";
+export const UI_DISPLAY_FONT = "'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif";
 
 /** Each editor font, with heading sizing for it: monospaced glyphs are wide, so its headings run smaller and lighter. */
 export const editorFonts: Record<EditorFont, { title: string; css: string; headingScale: number; headingWeight: number }> = {
@@ -22,6 +23,8 @@ export const editorFonts: Record<EditorFont, { title: string; css: string; headi
   // Any installed font (§16.11): the stack is built from the setting by `fontFamilyCss`; this `css` is only its fallback.
   custom: { title: "Custom…", css: "'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif", headingScale: 1, headingWeight: 650 },
 };
+
+export const MONO_FONT = editorFonts.mono.css;
 
 /** The `font-family` for an editor font choice; a custom one names the installed font first, then the system stack. */
 export function fontFamilyCss(font: EditorFont, family: string): string {
@@ -47,6 +50,8 @@ export function editorVariables(isDark: boolean, settings: Settings): Record<str
   const theme = activeTheme(isDark, settings);
   const p = theme.palette;
   const a = accentColors(theme, settings.accent);
+  const dark = theme.kind === "dark";
+  const selection = settings.accent === "theme" && theme.selection ? theme.selection : `rgba(${rgbTriple(a.glyph)}, 0.28)`;
   const readingFont = settings.readingFont === "same" ? settings.editorFont : settings.readingFont;
   const readingFamily = settings.readingFont === "same" ? settings.editorFontFamily : settings.readingFontFamily;
   const vars: Record<string, string> = {
@@ -69,12 +74,16 @@ export function editorVariables(isDark: boolean, settings: Settings): Record<str
     "--hc-accent-rgb": rgbTriple(a.glyph),
     "--hc-accent-text": a.text,
     "--hc-accent-fill": a.fill,
-    "--hc-selection": theme.selection ?? `rgba(${rgbTriple(a.glyph)}, 0.28)`,
+    "--hc-selection": selection,
     "--hc-highlight": theme.highlight,
     "--hc-search-match-rgb": rgbTriple(theme.searchMatch),
     "--hc-synced": p.synced,
     "--hc-warning": p.warning,
     "--hc-danger": p.danger,
+    "--hc-mono": MONO_FONT,
+    "--hc-shadow": dark ? "0 12px 32px rgba(0,0,0,.48), 0 2px 8px rgba(0,0,0,.32)" : "0 10px 28px rgba(17,19,24,.14), 0 2px 6px rgba(17,19,24,.08)",
+    "--hc-shadow-sm": dark ? "0 6px 18px rgba(0,0,0,.38), 0 1px 4px rgba(0,0,0,.24)" : "0 6px 18px rgba(17,19,24,.12), 0 1px 4px rgba(17,19,24,.06)",
+    "--hc-active-line": dark ? "rgba(255, 255, 255, 0.028)" : "rgba(17, 19, 24, 0.028)",
     "--hc-font": fontFamilyCss(settings.editorFont, settings.editorFontFamily),
     "--hc-heading-scale": String(editorFonts[settings.editorFont].headingScale),
     "--hc-heading-weight": String(editorFonts[settings.editorFont].headingWeight),
@@ -111,7 +120,9 @@ export function chromeVariables(isDark: boolean, settings: Settings): Record<str
     "--ui-titlebar-hover": p.titleBar === p.sidebarBackground ? p.chip : dark ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.07)",
     "--ui-panel": p.panelBackground,
     "--ui-overlay": p.overlayBackground,
+    "--ui-overlay-translucent": `color-mix(in srgb, ${p.overlayBackground} ${dark ? "88%" : "90%"}, transparent)`,
     "--ui-raised": p.raised,
+    "--ui-surface-subtle": dark ? p.raised : p.codeBackground,
     "--ui-chip": p.chip,
     "--ui-border": p.border,
     "--ui-strong-border": p.strongBorder,
@@ -129,8 +140,10 @@ export function chromeVariables(isDark: boolean, settings: Settings): Record<str
     "--ui-accent-rgb": rgbTriple(a.glyph),
     "--ui-accent-text": a.text,
     "--ui-fill": a.fill,
-    "--ui-selection": theme.selection ?? `rgba(${rgbTriple(a.glyph)}, 0.28)`,
+    "--ui-selection": settings.accent === "theme" && theme.selection ? theme.selection : `rgba(${rgbTriple(a.glyph)}, 0.28)`,
     "--ui-font": uiFontCss(settings),
+    "--ui-display-font": settings.uiFontFamily.trim() ? uiFontCss(settings) : UI_DISPLAY_FONT,
+    "--ui-mono": MONO_FONT,
     "--ui-shadow": dark ? "0 12px 40px rgba(0,0,0,.55), 0 2px 8px rgba(0,0,0,.4)" : "0 12px 40px rgba(17,19,24,.16), 0 2px 8px rgba(17,19,24,.08)",
     "--ui-backdrop": dark ? "rgba(5,6,8,.55)" : "rgba(17,19,24,.22)",
   };

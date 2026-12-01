@@ -9,7 +9,17 @@ import { slashCompletions } from "./slashMenu.js";
 
 let vault = { notes: [], attachments: [], tags: [], properties: [] };
 let knownNames = new Set();
+let knownAttachments = new Set();
 let attachmentOptions = [];
+
+/** Whether `target` (e.g. "Note", "Folder/Note#Heading") resolves to a known note or attachment. */
+export function isKnownNoteTarget(target) {
+  if (!target || (knownNames.size === 0 && knownAttachments.size === 0)) return true;
+  if (target.startsWith("#")) return true;
+  const base = target.split("#")[0].trim().replace(/\.md$/i, "").toLowerCase();
+  if (!base) return true;
+  return knownNames.has(base) || knownAttachments.has(target.split("#")[0].trim().toLowerCase());
+}
 
 /**
  * notes: [{ path, title, aliases, headings: [{ text, level }], recent }]
@@ -39,10 +49,15 @@ export function setVaultData(data) {
 
   // Precompute attachment filename uniqueness & options in O(A) instead of O(A^2) per keystroke.
   const attachmentCounts = new Map();
+  const attNames = new Set();
   for (const path of vault.attachments) {
-    const name = path.split("/").pop().toLowerCase();
+    const lowerPath = path.toLowerCase();
+    const name = lowerPath.split("/").pop();
+    attNames.add(lowerPath);
+    attNames.add(name);
     attachmentCounts.set(name, (attachmentCounts.get(name) ?? 0) + 1);
   }
+  knownAttachments = attNames;
   attachmentOptions = vault.attachments.map((path) => {
     const name = path.split("/").pop();
     const unique = attachmentCounts.get(name.toLowerCase()) === 1;
@@ -303,13 +318,21 @@ function getEmojiOptions() {
   return emojiOptions;
 }
 
-/** Draws the emoji before the shortcode in the list. */
-function renderEmoji(completion) {
-  if (!completion.emoji) return null;
-  const span = document.createElement("span");
-  span.className = "cm-completionEmoji";
-  span.textContent = completion.emoji;
-  return span;
+/** Draws the emoji or slash SVG icon before the label in the list. */
+function renderOptionIcon(completion) {
+  if (completion.emoji) {
+    const span = document.createElement("span");
+    span.className = "cm-completionEmoji";
+    span.textContent = completion.emoji;
+    return span;
+  }
+  if (completion.iconSvg) {
+    const span = document.createElement("span");
+    span.className = "cm-completionSlashIcon";
+    span.innerHTML = completion.iconSvg;
+    return span;
+  }
+  return null;
 }
 
 export function emojiCompletions(context) {
@@ -322,6 +345,16 @@ export function emojiCompletions(context) {
 
 const emojiOptionTheme = EditorView.baseTheme({
   ".cm-completionEmoji": { display: "inline-block", width: "1.6em", fontSize: "15px", lineHeight: "1" },
+  ".cm-completionSlashIcon": {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: "18px",
+    height: "18px",
+    flex: "none",
+    color: "var(--hc-muted)",
+  },
+  "li[aria-selected] .cm-completionSlashIcon": { color: "var(--hc-accent)" },
 });
 
 export const linkAutocomplete = [
@@ -330,7 +363,7 @@ export const linkAutocomplete = [
     icons: false,
     activateOnTyping: true,
     maxRenderedOptions: 60,
-    addToOptions: [{ render: renderEmoji, position: 20 }],
+    addToOptions: [{ render: renderOptionIcon, position: 20 }],
   }),
   emojiOptionTheme,
 ];

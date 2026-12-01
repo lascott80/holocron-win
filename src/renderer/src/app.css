@@ -86,6 +86,7 @@ textarea,
   border-radius: 6px;
   background: transparent;
   color: var(--ui-text-2);
+  transition: background-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
 }
 .icon-button:hover:not(:disabled) {
   background: var(--ui-chip);
@@ -93,6 +94,7 @@ textarea,
 }
 .icon-button:active:not(:disabled) {
   background: color-mix(in srgb, var(--ui-chip) 70%, var(--ui-strong-border));
+  transform: scale(0.95);
 }
 .icon-button:disabled {
   opacity: 0.38;
@@ -114,9 +116,13 @@ textarea,
   color: var(--ui-text);
   font-weight: 500;
   white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
 }
 .button:hover:not(:disabled) {
   background: var(--ui-chip);
+}
+.button:active:not(:disabled) {
+  transform: scale(0.98);
 }
 .button:disabled {
   opacity: 0.45;
@@ -206,12 +212,16 @@ textarea,
   z-index: 1000;
   min-width: 220px;
   padding: 4px;
-  border: 1px solid var(--ui-border);
+  border: 1px solid var(--ui-strong-border);
   border-radius: 8px;
-  background: var(--ui-overlay);
+  background: var(--ui-overlay-translucent, var(--ui-overlay));
+  backdrop-filter: blur(14px);
   box-shadow: var(--ui-shadow);
   font-size: 13px;
-  animation: menu-in 0.08s ease-out;
+  animation: menu-in 0.09s ease-out;
+}
+.menu.submenu {
+  animation: submenu-in 0.09s ease-out;
 }
 .menu-item {
   display: flex;
@@ -221,19 +231,21 @@ textarea,
   height: 28px;
   padding: 0 10px 0 8px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 5px;
   background: transparent;
   color: var(--ui-text);
   text-align: left;
+  transition: background-color 0.08s ease, color 0.08s ease;
 }
 .menu-item:hover:not(:disabled),
 .menu-item.highlighted:not(:disabled) {
-  background: var(--ui-fill);
-  color: #fff;
+  background: rgba(var(--ui-accent-rgb), 0.16);
+  color: var(--ui-strong);
+  box-shadow: inset 3px 0 0 var(--ui-accent);
 }
 .menu-item:hover:not(:disabled) .menu-shortcut,
 .menu-item.highlighted:not(:disabled) .menu-shortcut {
-  color: rgba(255, 255, 255, 0.8);
+  color: var(--ui-text-2);
 }
 .menu-item:disabled {
   color: var(--ui-faint);
@@ -241,9 +253,11 @@ textarea,
 .menu-item.destructive:not(:disabled) {
   color: var(--ui-danger);
 }
-.menu-item.destructive:hover:not(:disabled) {
-  background: var(--ui-danger);
-  color: #fff;
+.menu-item.destructive:hover:not(:disabled),
+.menu-item.destructive.highlighted:not(:disabled) {
+  background: color-mix(in srgb, var(--ui-danger) 16%, transparent);
+  color: var(--ui-danger);
+  box-shadow: inset 3px 0 0 var(--ui-danger);
 }
 .menu-check {
   width: 14px;
@@ -269,6 +283,12 @@ textarea,
   from {
     opacity: 0;
     transform: translateY(-2px);
+  }
+}
+@keyframes submenu-in {
+  from {
+    opacity: 0;
+    transform: translateX(-3px);
   }
 }
 

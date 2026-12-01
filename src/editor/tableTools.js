@@ -129,6 +129,24 @@ function showMenu(view, items, x, y) {
   menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
   menu.style.top = `${y + height > window.innerHeight - 8 ? Math.max(8, y - height) : y}px`;
 
+  const buttons = [...menu.querySelectorAll(".cm-table-menu-item")];
+  let highlighted = -1;
+  const setHighlight = (index) => {
+    if (highlighted >= 0 && buttons[highlighted]) buttons[highlighted].classList.remove("is-highlighted");
+    highlighted = index;
+    if (highlighted >= 0 && buttons[highlighted]) buttons[highlighted].classList.add("is-highlighted");
+  };
+  buttons.forEach((btn, idx) => {
+    btn.addEventListener("pointerenter", () => !btn.disabled && setHighlight(idx));
+  });
+  const step = (from, dir) => {
+    for (let i = 1; i <= buttons.length; i++) {
+      const idx = (from + dir * i + buttons.length * 2) % buttons.length;
+      if (!buttons[idx].disabled) return idx;
+    }
+    return from;
+  };
+
   const outside = (event) => {
     if (!menu.contains(event.target)) closeMenu();
   };
@@ -137,6 +155,26 @@ function showMenu(view, items, x, y) {
       event.preventDefault();
       event.stopPropagation();
       closeMenu();
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      event.stopPropagation();
+      setHighlight(step(highlighted < 0 ? -1 : highlighted, 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      event.stopPropagation();
+      setHighlight(step(highlighted < 0 ? buttons.length : highlighted, -1));
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      event.stopPropagation();
+      setHighlight(step(-1, 1));
+    } else if (event.key === "End") {
+      event.preventDefault();
+      event.stopPropagation();
+      setHighlight(step(buttons.length, -1));
+    } else if ((event.key === "Enter" || event.key === " ") && highlighted >= 0 && !buttons[highlighted].disabled) {
+      event.preventDefault();
+      event.stopPropagation();
+      buttons[highlighted].click();
     }
   };
   const scroller = view.scrollDOM;

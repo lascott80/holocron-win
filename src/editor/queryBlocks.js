@@ -221,7 +221,7 @@ class BaseWidget extends WidgetType {
     root.dataset.pos = String(this.codeFrom);
     const header = element("div", "cm-query-header cm-base-header");
     header.appendChild(element("span", "cm-query-count", "Base"));
-    header.appendChild(element("span", "cm-query-text", "Views over notes inside this note — click here to edit"));
+    header.appendChild(element("span", "cm-query-text cm-base-edit-hint", "Views over notes inside this note — click here to edit"));
     root.appendChild(header);
     const host = element("div", "cm-base-host");
     root.appendChild(host);
@@ -336,7 +336,9 @@ const theme = EditorView.baseTheme({
     userSelect: "none",
   },
   ".cm-query-count": { color: "var(--hc-text)", fontWeight: "600", whiteSpace: "nowrap" },
-  ".cm-query-text": { fontFamily: "ui-monospace, Consolas, monospace", fontSize: "12px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  ".cm-query-text": { fontFamily: "var(--hc-mono, ui-monospace, Consolas, monospace)", fontSize: "12px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  "&.cm-mode-reading .cm-query-header": { cursor: "default" },
+  "&.cm-mode-reading .cm-base-edit-hint": { display: "none" },
   ".cm-query-list": { padding: "4px 0" },
   ".cm-query-item": { padding: "6px 12px" },
   ".cm-query-item + .cm-query-item": { borderTop: "1px solid var(--hc-border)" },

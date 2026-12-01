@@ -51,6 +51,11 @@ export const footnotes = [
       popover.style.left = `${Math.max(8, left)}px`;
       popover.style.top = `${box.bottom - host.top + 6}px`;
       popover.classList.add("is-shown");
+      // Flip above the reference if the popover would clip past the bottom of the editor.
+      const popRect = popover.getBoundingClientRect();
+      if (box.bottom + popRect.height + 12 > host.bottom && box.top - host.top > popRect.height + 12) {
+        popover.style.top = `${box.top - host.top - popRect.height - 6}px`;
+      }
       shownFor = ref;
       shownAt = view.scrollDOM.scrollTop;
     };
@@ -91,7 +96,7 @@ export const footnotes = [
       border: "1px solid var(--hc-border)",
       background: "var(--hc-panel)",
       color: "var(--hc-text)",
-      boxShadow: "0 6px 20px rgba(0, 0, 0, 0.2)",
+      boxShadow: "var(--hc-shadow-sm, 0 6px 20px rgba(0, 0, 0, 0.2))",
       fontSize: "0.88em",
       lineHeight: "1.5",
       opacity: "0",
@@ -100,17 +105,17 @@ export const footnotes = [
     },
     ".cm-footnote-popover.is-shown": { opacity: "1", pointerEvents: "auto" },
     ".cm-footnote-popover-number": { color: "var(--hc-muted)", marginRight: "6px", fontFamily: UI_FONT },
-    // Reading view: a "Footnotes" heading above the first definition.
-    "&.cm-mode-reading .cm-footnotes-start::before": {
+    // "Footnotes" heading above the first definition in both Live Preview and Reading View.
+    ".cm-footnotes-start::before": {
       content: '"Footnotes"',
       display: "block",
-      margin: "1.2em 0 0.4em",
-      paddingTop: "0.6em",
+      margin: "1.4em 0 0.4em",
+      paddingTop: "0.7em",
       borderTop: "1px solid var(--hc-border)",
       fontFamily: UI_FONT,
-      fontSize: "12px",
+      fontSize: "11px",
       fontWeight: "600",
-      letterSpacing: "0.05em",
+      letterSpacing: "0.06em",
       textTransform: "uppercase",
       color: "var(--hc-muted)",
     },

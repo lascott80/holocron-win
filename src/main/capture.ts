@@ -16,7 +16,7 @@ function captureBackground(info: CaptureInfo): string {
 }
 
 export const CAPTURE_WIDTH = 520;
-export const CAPTURE_HEIGHT = 220;
+export const CAPTURE_HEIGHT = 248;
 
 /** The only commands the capture page may run (src/main/commands.ts). */
 export const CAPTURE_COMMANDS: ReadonlySet<string> = new Set(["captureInfo", "captureSave", "captureHide", "showMainWindow"]);
@@ -114,6 +114,7 @@ export class CaptureWindow {
       title: "Quick Capture — Holocron",
       icon: this.options.icon,
       backgroundColor: captureBackground(info),
+      backgroundMaterial: process.platform === "win32" ? "acrylic" : undefined,
       // Windows 11 rounds frameless windows' corners (roundedCorners defaults to true).
       // The same isolation as the main window (minus the PDF plugin it doesn't need).
       webPreferences: {

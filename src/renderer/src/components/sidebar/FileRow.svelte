@@ -94,6 +94,13 @@
   {oncontextmenu}
   {ondragstart}
 >
+  {#if depth > 0}
+    <span class="guides" aria-hidden="true">
+      {#each { length: depth } as _, level (level)}
+        <span class="guide" style:left="{13 + level * 14}px"></span>
+      {/each}
+    </span>
+  {/if}
   <span class="chevron" class:open={expanded}>
     {#if node.isDir}<ChevronRight size={13} strokeWidth={2.25} />{/if}
   </span>
@@ -140,6 +147,22 @@
     font-size: 13px;
     white-space: nowrap;
     outline: none;
+    transition: background-color 0.08s ease;
+  }
+  .guides {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .guide {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: color-mix(in srgb, var(--ui-border) 70%, transparent);
+  }
+  :global(.file-tree:hover) .guide {
+    background: var(--ui-border);
   }
   .row::after {
     content: "";

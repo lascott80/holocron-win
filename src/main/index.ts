@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { app, autoUpdater as nativeAutoUpdater, BrowserWindow, dialog, globalShortcut, nativeTheme, Notification, protocol, session, shell, ipcMain } from "electron";
+import { app, autoUpdater as nativeAutoUpdater, BrowserWindow, dialog, globalShortcut, Menu, nativeTheme, Notification, protocol, screen, session, shell, ipcMain } from "electron";
 import { assetResponse } from "./assets";
 import { Channels, type AppState, type CaptureInfo, type CaptureResult, type EditorMessage, type QuickCaptureView, type RecentVault, type SpellingView, type UiRequest } from "@shared/ipc";
 import { normalizeShortcut, sanitizeSettings, shortcutLabel, type CaptureTarget, type Settings } from "@shared/settings";
@@ -45,6 +45,17 @@ const appIcon = () => path.join(app.getAppPath(), "resources", process.platform 
 /** The 1024 px master; the tray picks hand-tuned small sizes from resources/icons beside it. */
 const trayIcon = () => path.join(app.getAppPath(), "resources", "icon.png");
 const BACKGROUND_NOTICE_KEY = "backgroundNoticeShown";
+const WINDOW_BOUNDS_KEY = "windowBounds";
+
+interface SavedWindowBounds {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+  maximized?: boolean;
+}
+
+const isWindows11 = () => process.platform === "win32" && Number(os.release().split(".")[2] ?? 0) >= 22000;
 
 /**
  * Dev and test runs (unpackaged, or with an isolated HOLOCRON_USER_DATA
@@ -222,12 +233,19 @@ export class HolocronApp {
   }
 
   /** The window background and title-bar overlay follow the colour theme (§16.10). */
-  private applyWindowColors() {
+  private applyWindowColors(focused = this.window?.isFocused() ?? true) {
     const window = this.window;
     if (!window || window.isDestroyed()) return;
-    const colors = windowChrome(this.settings, nativeTheme.shouldUseDarkColors);
+    const colors = windowChrome(this.settings, nativeTheme.shouldUseDarkColors, focused);
     window.setTitleBarOverlay(colors.titleBarOverlay);
     window.setBackgroundColor(colors.backgroundColor);
+    if (isWindows11()) {
+      try {
+        window.setBackgroundMaterial(colors.useMica ? "tabbed" : "none");
+      } catch {
+        // Ignore on unsupported OS builds.
+      }
+    }
   }
 
   // MARK: Vaults
@@ -677,15 +695,20 @@ export class HolocronApp {
   // MARK: Window
 
   createWindow() {
-    const colors = windowChrome(this.settings, nativeTheme.shouldUseDarkColors);
+    Menu.setApplicationMenu(null);
+    const colors = windowChrome(this.settings, nativeTheme.shouldUseDarkColors, true);
+    const saved = this.loadWindowBounds();
     const window = new BrowserWindow({
-      width: 1280,
-      height: 820,
+      x: saved?.x,
+      y: saved?.y,
+      width: saved?.width ?? 1280,
+      height: saved?.height ?? 820,
       minWidth: 720,
       minHeight: 480,
       title: "Holocron",
       show: false,
       backgroundColor: colors.backgroundColor,
+      backgroundMaterial: isWindows11() && colors.useMica ? "tabbed" : undefined,
       titleBarStyle: "hidden",
       titleBarOverlay: colors.titleBarOverlay,
       icon: appIcon(),
@@ -702,13 +725,44 @@ export class HolocronApp {
     });
     this.window = window;
 
+    let boundsTimer: NodeJS.Timeout | null = null;
+    const saveBounds = () => {
+      if (window.isDestroyed() || window.isMinimized()) return;
+      const normal = window.getNormalBounds();
+      this.store.set(WINDOW_BOUNDS_KEY, {
+        x: normal.x,
+        y: normal.y,
+        width: normal.width,
+        height: normal.height,
+        maximized: window.isMaximized(),
+      } satisfies SavedWindowBounds);
+    };
+    const scheduleSaveBounds = () => {
+      if (boundsTimer) clearTimeout(boundsTimer);
+      boundsTimer = setTimeout(() => {
+        boundsTimer = null;
+        saveBounds();
+      }, 300);
+    };
+
     window.once("ready-to-show", () => {
+      if (saved?.maximized) window.maximize();
       if (!this.startHidden) window.show();
     });
-    window.on("blur", () => this.saveAll());
+    window.on("resize", scheduleSaveBounds);
+    window.on("move", scheduleSaveBounds);
+    window.on("maximize", saveBounds);
+    window.on("unmaximize", saveBounds);
+    window.on("focus", () => this.applyWindowColors(true));
+    window.on("blur", () => {
+      this.applyWindowColors(false);
+      this.saveAll();
+    });
     // In the background (the default) closing hides the window to the tray,
     // after saving everything; only Exit/Quit (or Windows shutting down) quits.
     window.on("close", (event) => {
+      if (boundsTimer) clearTimeout(boundsTimer);
+      saveBounds();
       if (this.quitting || !this.settings.runInBackground || !this.tray.exists) return;
       event.preventDefault();
       this.saveAll();
@@ -780,9 +834,7 @@ export class HolocronApp {
 
     const onThemeChange = () => {
       if (window.isDestroyed()) return;
-      const colors = windowChrome(this.settings, nativeTheme.shouldUseDarkColors);
-      window.setTitleBarOverlay(colors.titleBarOverlay);
-      window.setBackgroundColor(colors.backgroundColor);
+      this.applyWindowColors(window.isFocused());
       this.pushState();
     };
     nativeTheme.on("updated", onThemeChange);
@@ -790,6 +842,23 @@ export class HolocronApp {
 
     if (devRendererUrl) void window.loadURL(devRendererUrl);
     else void window.loadFile(path.join(import.meta.dirname, "../renderer/index.html"));
+  }
+
+  private loadWindowBounds(): SavedWindowBounds | null {
+    const raw = this.store.get<SavedWindowBounds>(WINDOW_BOUNDS_KEY);
+    if (!raw || typeof raw.width !== "number" || typeof raw.height !== "number") return null;
+    const width = Math.max(720, Math.round(raw.width));
+    const height = Math.max(480, Math.round(raw.height));
+    const maximized = Boolean(raw.maximized);
+    if (typeof raw.x === "number" && typeof raw.y === "number") {
+      const rect = { x: Math.round(raw.x), y: Math.round(raw.y), width, height };
+      const visible = screen.getAllDisplays().some((display) => {
+        const wa = display.workArea;
+        return rect.x + 80 > wa.x && rect.x < wa.x + wa.width - 80 && rect.y + 40 > wa.y && rect.y < wa.y + wa.height - 40;
+      });
+      if (visible) return { ...rect, maximized };
+    }
+    return { width, height, maximized };
   }
 
   /**
@@ -827,9 +896,16 @@ export class HolocronApp {
 }
 
 /** The main window's background and title-bar overlay for the colour theme in use (§16.10). */
-function windowChrome(settings: Settings, dark: boolean) {
-  const colors = windowColors(resolveTheme(dark, settings));
-  return { backgroundColor: colors.background, titleBarOverlay: { ...colors.titleBarOverlay, height: 40 } };
+function windowChrome(settings: Settings, dark: boolean, focused = true) {
+  const theme = resolveTheme(dark, settings);
+  const colors = windowColors(theme);
+  const symbolColor = focused ? colors.titleBarOverlay.symbolColor : theme.palette.faintText;
+  const useMica = theme.id === "holocron-dark" || theme.id === "holocron-light";
+  return {
+    backgroundColor: colors.background,
+    titleBarOverlay: { color: colors.titleBarOverlay.color, symbolColor, height: 40 },
+    useMica,
+  };
 }
 
 function folderExists(folder: string): boolean {

@@ -11,6 +11,14 @@
   let submenu = $state<{ index: number; x: number; y: number } | null>(null);
   let subHighlighted = $state(-1);
   let subElement = $state<HTMLDivElement>();
+  let subCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearSubCloseTimer() {
+    if (subCloseTimer) {
+      clearTimeout(subCloseTimer);
+      subCloseTimer = null;
+    }
+  }
 
   const current = $derived(menu.current);
   const entries = $derived(current?.entries ?? []);
@@ -135,12 +143,23 @@
       data-index={index}
       onpointerenter={(event) => {
         if (isSub) {
+          clearSubCloseTimer();
           subHighlighted = index;
           return;
         }
         highlighted = index;
-        if (item.items && !item.disabled) openSubmenu(index, event.currentTarget);
-        else submenu = null;
+        if (item.items && !item.disabled) {
+          clearSubCloseTimer();
+          openSubmenu(index, event.currentTarget);
+        } else if (submenu) {
+          // Brief grace delay so diagonal travel toward the open submenu doesn't close it.
+          clearSubCloseTimer();
+          subCloseTimer = setTimeout(() => {
+            submenu = null;
+            subHighlighted = -1;
+            subCloseTimer = null;
+          }, 150);
+        }
       }}
       onclick={() => activate(item)}
     >
@@ -171,7 +190,7 @@
     {/each}
   </div>
   {#if submenu}
-    <div class="menu" role="menu" tabindex="-1" bind:this={subElement} style:left="{submenu.x}px" style:top="{submenu.y}px">
+    <div class="menu submenu" role="menu" tabindex="-1" bind:this={subElement} style:left="{submenu.x}px" style:top="{submenu.y}px" onpointerenter={clearSubCloseTimer}>
       {#each subEntries as item, index (index)}
         {@render row(item, index, true)}
       {/each}

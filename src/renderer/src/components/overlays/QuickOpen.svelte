@@ -240,6 +240,11 @@
 <Modal width={600} placement="top" closeOnBackdrop label={pick ? pick.title : "Quick Open"} panelClass="quick-open" onclose={close}>
   <div class="search">
     <Search size={18} />
+    {#if commandMode}
+      <span class="mode-badge">Commands</span>
+    {:else if tagMode}
+      <span class="mode-badge">Tags</span>
+    {/if}
     <input
       bind:this={input}
       bind:value={query}
@@ -276,15 +281,15 @@
   </div>
 
   <footer>
-    <span><span class="key">↑↓</span> navigate</span>
+    <span><span class="keycap">↑↓</span> navigate</span>
     {#if pick}
-      <span><span class="key">↵</span> choose</span>
+      <span><span class="keycap">↵</span> choose</span>
       <span class="spacer"></span>
       <span>#tag</span>
     {:else}
-      <span><span class="key">↵</span> open</span>
-      <span><span class="key">Ctrl+↵</span> new tab</span>
-      <span><span class="key">Shift+↵</span> create</span>
+      <span><span class="keycap">↵</span> open</span>
+      <span><span class="keycap">Ctrl+↵</span> new tab</span>
+      <span><span class="keycap">Shift+↵</span> create</span>
       <span class="spacer"></span>
       <span>#tag · &gt; commands</span>
     {/if}
@@ -319,6 +324,18 @@
   .search .keycap {
     color: var(--ui-text-3);
   }
+  .mode-badge {
+    flex: none;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 10px;
+    background: rgba(var(--ui-accent-rgb), 0.16);
+    color: var(--ui-accent-text);
+    font-size: 11px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+  }
   .results {
     max-height: 420px;
     overflow-y: auto;
@@ -338,14 +355,16 @@
     font-size: 14px;
     color: var(--ui-text);
     --match-color: var(--ui-accent-text);
+    transition: background-color 0.08s ease;
   }
   .row:not(.selected):hover {
     background: var(--ui-chip);
   }
   .row.selected {
-    background: var(--ui-fill);
-    color: #fff;
-    --match-color: #fff;
+    background: rgba(var(--ui-accent-rgb), 0.18);
+    color: var(--ui-strong);
+    box-shadow: inset 3px 0 0 var(--ui-accent);
+    --match-color: var(--ui-accent-text);
   }
   .icon {
     flex: none;
@@ -387,14 +406,16 @@
     font-size: 12px;
     color: var(--ui-text-3);
   }
-  .row.selected .icon,
+  .row.selected .icon {
+    color: var(--ui-accent);
+  }
   .row.selected .secondary,
   .row.selected .folder,
   .row.selected .hint {
-    color: rgba(255, 255, 255, 0.8);
+    color: var(--ui-text-2);
   }
   .row.selected .main {
-    color: #fff;
+    color: var(--ui-strong);
   }
   .empty {
     padding: 24px 0;
@@ -405,17 +426,21 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 18px;
-    padding: 9px 16px;
+    gap: 14px;
+    padding: 8px 16px;
     border-top: 1px solid var(--ui-border);
     font-size: 11px;
     color: var(--ui-text-3);
     white-space: nowrap;
   }
-  .key {
-    color: var(--ui-text-2);
-    font-weight: 600;
-    margin-right: 2px;
+  footer > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  footer .keycap {
+    height: 16px;
+    font-size: 10px;
   }
   .spacer {
     flex: 1;

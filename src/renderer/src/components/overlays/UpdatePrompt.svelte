@@ -40,8 +40,11 @@
     run("dismissUpdate");
   }
 
-  function onKeydown(event: KeyboardEvent) {
+  function onWindowKeydown(event: KeyboardEvent) {
+    if (!visible || event.defaultPrevented) return;
     if (event.key === "Escape") {
+      // Let any open modal or popup menu consume Escape first.
+      if (document.querySelector(".menu, [role='dialog'], [role='alertdialog']")) return;
       event.preventDefault();
       event.stopPropagation();
       later();
@@ -49,9 +52,10 @@
   }
 </script>
 
+<svelte:window onkeydown={onWindowKeydown} />
+
 {#if visible}
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <section class="update-card" aria-label="Holocron update" aria-live="polite" onkeydown={onKeydown}>
+  <section class="update-card" aria-label="Holocron update" aria-live="polite">
     <div class="head">
       <span class="icon" class:warning={update.status === "error"} class:ok={update.status === "not-available" || update.status === "downloaded"}>
         {#if update.status === "error"}
@@ -134,7 +138,8 @@
     padding: 12px 12px 12px 14px;
     border: 1px solid var(--ui-strong-border);
     border-radius: 10px;
-    background: var(--ui-panel);
+    background: var(--ui-overlay-translucent, var(--ui-overlay));
+    backdrop-filter: blur(14px);
     box-shadow: var(--ui-shadow);
     color: var(--ui-text);
     font-size: 13px;

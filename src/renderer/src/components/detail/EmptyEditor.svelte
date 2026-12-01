@@ -60,7 +60,11 @@
         <button class="tile" aria-label={tile.shortcut ? `${tile.title}, ${tile.shortcut}` : tile.title} onclick={() => runCommand(tile.command)}>
           <span class="tile-icon"><tile.icon size={20} strokeWidth={1.75} /></span>
           <span class="tile-title">{tile.title}</span>
-          <span class="tile-shortcut">{tile.shortcut ?? " "}</span>
+          {#if tile.shortcut}
+            <span class="keycap tile-shortcut">{tile.shortcut}</span>
+          {:else}
+            <span class="tile-shortcut-spacer">&nbsp;</span>
+          {/if}
         </button>
       {/each}
     </div>
@@ -112,8 +116,10 @@
   }
   h1 {
     margin: 0;
-    font-size: 17px;
+    font-family: var(--ui-display-font, var(--ui-font));
+    font-size: 19px;
     font-weight: 600;
+    letter-spacing: -0.015em;
     color: var(--ui-strong);
   }
   p {
@@ -122,6 +128,8 @@
   }
   .tiles {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 10px;
   }
   .tile {
@@ -129,21 +137,23 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 5px;
-    width: 120px;
-    height: 84px;
+    gap: 6px;
+    width: 124px;
+    height: 88px;
     padding: 0 6px;
     border: 1px solid var(--ui-border);
     border-radius: 10px;
-    background: var(--ui-raised);
-    transition: background-color 0.1s, border-color 0.1s;
+    background: var(--ui-surface-subtle, var(--ui-raised));
+    transition: background-color 0.12s, border-color 0.12s, transform 0.1s;
   }
   .tile:hover {
     background: var(--ui-chip);
     border-color: var(--ui-strong-border);
+    transform: translateY(-1px);
   }
   .tile:active {
     background: color-mix(in srgb, var(--ui-chip) 75%, var(--ui-strong-border));
+    transform: translateY(0);
   }
   .tile-icon {
     display: inline-flex;
@@ -156,8 +166,11 @@
     white-space: nowrap;
   }
   .tile-shortcut {
-    color: var(--ui-text-3);
-    font-size: 11px;
+    font-size: 10px;
+    height: 16px;
+  }
+  .tile-shortcut-spacer {
+    height: 16px;
   }
   .recent {
     display: flex;

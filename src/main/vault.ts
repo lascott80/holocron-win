@@ -1706,6 +1706,22 @@ export class Vault {
     this.changed();
   }
 
+  /** Pauses the active toast's auto-dismiss timer while the user hovers or focuses it. */
+  pauseToast() {
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toastTimer = null;
+  }
+
+  /** Resumes the active toast's auto-dismiss timer with a brief grace period. */
+  resumeToast() {
+    const toast = this.toast;
+    if (!toast || this.toastTimer) return;
+    const grace = toast.action === null ? 1500 : toast.isWarning ? 5000 : 2500;
+    this.toastTimer = setTimeout(() => {
+      if (this.toast === toast) this.dismissToast();
+    }, grace);
+  }
+
   /** Runs the current toast's button. */
   runToastAction() {
     const action = this.toast?.action;

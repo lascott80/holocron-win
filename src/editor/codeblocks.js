@@ -156,6 +156,9 @@ export function parseCodeInfo(info) {
 
 // ---------- Label & copy button ----------
 
+const COPY_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+const CHECK_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+
 class CodeToolsWidget extends WidgetType {
   constructor(language, code, onCopy, title = null) {
     super();
@@ -185,14 +188,20 @@ class CodeToolsWidget extends WidgetType {
     const button = document.createElement("button");
     button.className = "cm-code-copy";
     button.type = "button";
-    button.textContent = "Copy";
+    const setButtonState = (copied) => {
+      button.classList.toggle("is-copied", copied);
+      button.innerHTML = `${copied ? CHECK_ICON : COPY_ICON}<span>${copied ? "Copied" : "Copy"}</span>`;
+    };
+    setButtonState(false);
     button.setAttribute("aria-label", "Copy code");
+    let resetTimer = null;
     button.addEventListener("mousedown", (event) => {
       event.preventDefault();
       event.stopPropagation();
       this.onCopy(this.code);
-      button.textContent = "Copied";
-      setTimeout(() => (button.textContent = "Copy"), 1200);
+      setButtonState(true);
+      if (resetTimer) clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => setButtonState(false), 1400);
     });
     tools.appendChild(button);
     return tools;

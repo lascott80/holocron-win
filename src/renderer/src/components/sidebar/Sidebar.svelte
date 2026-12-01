@@ -25,19 +25,37 @@
     app.sidebarMode = "files";
     runCommand("newFolder");
   }
+
+  let modeButtons = $state<HTMLButtonElement[]>([]);
+
+  function onModeKeydown(event: KeyboardEvent, index: number) {
+    let next = -1;
+    if (event.key === "ArrowRight") next = (index + 1) % modes.length;
+    else if (event.key === "ArrowLeft") next = (index - 1 + modes.length) % modes.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = modes.length - 1;
+    if (next >= 0) {
+      event.preventDefault();
+      app.sidebarMode = modes[next]!.mode;
+      modeButtons[next]?.focus();
+    }
+  }
 </script>
 
 <div class="sidebar">
   <div class="top">
     <VaultSwitcher />
     <div class="segmented" role="radiogroup" aria-label="Sidebar">
-      {#each modes as { mode, label, icon: Icon } (mode)}
+      {#each modes as { mode, label, icon: Icon }, index (mode)}
         <button
           class="segment"
           class:active={app.sidebarMode === mode}
           role="radio"
           aria-checked={app.sidebarMode === mode}
+          tabindex={app.sidebarMode === mode ? 0 : -1}
+          bind:this={modeButtons[index]}
           onclick={() => (app.sidebarMode = mode)}
+          onkeydown={(event) => onModeKeydown(event, index)}
         >
           <Icon size={14} />
           {label}
@@ -167,7 +185,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    height: 44px;
+    height: 38px;
     padding: 0 8px;
     border-top: 1px solid var(--ui-border);
   }

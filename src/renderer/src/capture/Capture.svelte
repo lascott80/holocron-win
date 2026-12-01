@@ -143,6 +143,8 @@
     flex-direction: column;
     height: 100%;
     border: 1px solid var(--ui-strong-border);
+    border-radius: 8px;
+    overflow: hidden;
     background: var(--ui-overlay);
   }
   header {

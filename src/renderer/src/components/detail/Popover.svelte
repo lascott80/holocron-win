@@ -91,9 +91,10 @@
     max-width: calc(100vw - 16px);
     max-height: calc(100vh - 16px);
     overflow: auto;
-    border: 1px solid var(--ui-border);
+    border: 1px solid var(--ui-strong-border);
     border-radius: 10px;
-    background: var(--ui-overlay);
+    background: var(--ui-overlay-translucent, var(--ui-overlay));
+    backdrop-filter: blur(14px);
     box-shadow: var(--ui-shadow);
     color: var(--ui-text);
     font-size: 12px;

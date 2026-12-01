@@ -628,6 +628,9 @@
         oncancel={cancelRename}
       />
     {/each}
+    {#if visibleRows.length === 0 && !renaming}
+      <div class="empty-tree">No notes yet</div>
+    {/if}
     {#if bottomPad > 0}<div style:height="{bottomPad}px" aria-hidden="true"></div>{/if}
   </div>
 </div>
@@ -699,6 +702,17 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
+    border-radius: 6px;
     outline: none;
+  }
+  .tree:focus-visible {
+    outline: 2px solid rgba(var(--ui-accent-rgb), 0.65);
+    outline-offset: -2px;
+  }
+  .empty-tree {
+    padding: 18px 14px;
+    color: var(--ui-text-3);
+    font-size: 12px;
+    text-align: center;
   }
 </style>

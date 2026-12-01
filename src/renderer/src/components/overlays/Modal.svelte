@@ -142,6 +142,7 @@
     justify-content: center;
     padding: 24px;
     background: var(--ui-backdrop);
+    backdrop-filter: blur(3px);
     animation: fade-in 0.15s ease-out;
   }
   .backdrop.top {

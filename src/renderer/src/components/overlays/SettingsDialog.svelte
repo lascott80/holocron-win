@@ -913,7 +913,6 @@
     overflow-y: auto;
     padding: 22px 24px 28px;
     scrollbar-gutter: stable;
-    scrollbar-width: thin;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -973,8 +972,8 @@
     color: var(--ui-text);
   }
   .row-help {
-    font-size: 13px;
-    line-height: 1.55;
+    font-size: 12px;
+    line-height: 1.5;
     color: var(--ui-text-2);
     user-select: text;
   }
@@ -1012,7 +1011,7 @@
     padding: 4px 8px;
     border: 1px solid var(--ui-border);
     border-radius: 6px;
-    background: var(--ui-bg);
+    background: var(--ui-editor);
   }
   .snippet {
     display: flex;
@@ -1043,7 +1042,7 @@
     padding: 6px 8px;
     border: 1px solid var(--ui-border);
     border-radius: 6px;
-    background: var(--ui-bg);
+    background: var(--ui-editor);
   }
   .language {
     display: flex;

@@ -778,10 +778,14 @@
     background: transparent;
     border-color: transparent;
   }
-  .button:hover,
-  .icon-button:hover {
+  .button:hover:not(:disabled),
+  .icon-button:hover:not(:disabled) {
     color: var(--ui-text);
-    background: var(--ui-fill);
+    background: var(--ui-chip);
+    border-color: var(--ui-strong-border);
+  }
+  .icon-button:hover:not(:disabled) {
+    border-color: transparent;
   }
   .button:disabled,
   .icon-button:disabled {
@@ -814,7 +818,7 @@
   }
   .filter-input {
     flex: 1;
-    font-family: ui-monospace, Consolas, monospace;
+    font-family: var(--hc-mono, ui-monospace, Consolas, monospace);
     font-size: 12px;
   }
   .search {
@@ -862,7 +866,7 @@
     font-size: 12px;
   }
   .empty code {
-    font-family: ui-monospace, Consolas, monospace;
+    font-family: var(--hc-mono, ui-monospace, Consolas, monospace);
     background: var(--ui-chip);
     padding: 1px 5px;
     border-radius: 4px;
@@ -895,12 +899,15 @@
     position: sticky;
     top: 0;
     z-index: 1;
-    background: var(--ui-raised);
+    background: var(--ui-surface-subtle, var(--ui-raised));
     color: var(--ui-text-2);
     font-weight: 600;
     font-size: 12px;
     white-space: nowrap;
     user-select: none;
+  }
+  tbody tr:hover td {
+    background: color-mix(in srgb, var(--ui-chip) 38%, transparent);
   }
   th.drop-before {
     box-shadow: inset 2px 0 0 var(--ui-accent);
@@ -997,9 +1004,10 @@
     white-space: nowrap;
   }
   .pill.tag {
-    color: var(--ui-accent);
-    background: rgba(var(--ui-accent-rgb), 0.12);
+    color: var(--ui-accent-text);
+    background: rgba(var(--ui-accent-rgb), 0.14);
     border-color: transparent;
+    border-radius: 10px;
   }
   .checkbox {
     display: inline-flex;
@@ -1011,13 +1019,15 @@
     border: 1.5px solid var(--ui-strong-border);
     border-radius: 4px;
     background: var(--ui-raised);
-    color: var(--ui-accent-text);
+    color: #fff;
     cursor: pointer;
     vertical-align: middle;
+    transition: background-color 0.12s, border-color 0.12s;
   }
   .checkbox.checked {
-    background: var(--ui-accent);
-    border-color: var(--ui-accent);
+    background: var(--ui-fill);
+    border-color: var(--ui-fill);
+    color: #fff;
   }
   .checkbox:disabled,
   .checkbox.static {
@@ -1045,8 +1055,13 @@
     padding: 12px 14px;
     border: 1px solid var(--ui-border);
     border-radius: 8px;
-    background: var(--ui-raised);
+    background: var(--ui-surface-subtle, var(--ui-raised));
     min-width: 0;
+    transition: border-color 0.14s, box-shadow 0.14s, transform 0.14s;
+  }
+  .card:hover {
+    border-color: var(--ui-strong-border);
+    box-shadow: var(--hc-shadow-sm, 0 4px 12px rgba(0, 0, 0, 0.08));
   }
   .card-title {
     font-weight: 600;

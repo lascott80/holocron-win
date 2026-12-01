@@ -84,7 +84,17 @@
       <aside class="sidebar" style:width="{app.sidebarWidth}px">
         <Sidebar />
       </aside>
-      <div class="resize-handle" role="separator" aria-orientation="vertical" onpointerdown={(e) => startResize(e, "sidebar")}></div>
+      <div
+        class="resize-handle"
+        role="separator"
+        aria-orientation="vertical"
+        title="Drag to resize · Double-click to reset"
+        onpointerdown={(e) => startResize(e, "sidebar")}
+        ondblclick={() => {
+          app.sidebarWidth = 260;
+          rememberWidth("sidebarWidth", 260);
+        }}
+      ></div>
     {/if}
 
     <main class="detail">
@@ -128,7 +138,17 @@
     </main>
 
     {#if showInspector}
-      <div class="resize-handle" role="separator" aria-orientation="vertical" onpointerdown={(e) => startResize(e, "inspector")}></div>
+      <div
+        class="resize-handle"
+        role="separator"
+        aria-orientation="vertical"
+        title="Drag to resize · Double-click to reset"
+        onpointerdown={(e) => startResize(e, "inspector")}
+        ondblclick={() => {
+          app.inspectorWidth = 280;
+          rememberWidth("inspectorWidth", 280);
+        }}
+      ></div>
       <aside class="inspector" style:width="{app.inspectorWidth}px">
         <Inspector />
       </aside>
@@ -224,8 +244,17 @@
     position: absolute;
     inset: 0 -3px;
   }
-  .resize-handle:hover {
-    background: rgba(var(--ui-accent-rgb), 0.5);
+  .resize-handle::before {
+    content: "";
+    position: absolute;
+    inset: 0 -1px;
+    background: var(--ui-accent);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.14s ease 0.08s;
+  }
+  .resize-handle:hover::before {
+    opacity: 0.65;
   }
   .sr-only {
     position: absolute;

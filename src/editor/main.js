@@ -1,7 +1,7 @@
 // Holocron's markdown editor. Runs inside a WKWebView; Swift drives it through
 // `window.holocron` and listens on the `holocron` script message handler.
 import { Compartment, EditorState } from "@codemirror/state";
-import { EditorView, drawSelection, dropCursor, keymap, placeholder, rectangularSelection } from "@codemirror/view";
+import { EditorView, drawSelection, dropCursor, highlightActiveLine, keymap, placeholder, rectangularSelection } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from "@codemirror/commands";
 import { indentOnInput, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
@@ -23,6 +23,7 @@ import { insertTable, tables } from "./tables.js";
 import { firstLineHeading } from "./firstHeading.js";
 import { setFocused } from "./focus.js";
 import { hoverPreview } from "./hoverPreview.js";
+import { selectionToolbar } from "./selectionToolbar.js";
 import { focusMode } from "./focusMode.js";
 import { insertSizedTable, tableCommands, tableEditing } from "./tableEditing.js";
 import { folding } from "./folds.js";
@@ -272,7 +273,7 @@ function createEditor(parent, pane = "main") {
   ];
 
   const modeExtensions = {
-    live: rendering,
+    live: [...rendering, selectionToolbar],
     source: [EditorView.editorAttributes.of({ class: "cm-mode-source" })],
     reading: [
       rendering,
@@ -348,6 +349,7 @@ function createEditor(parent, pane = "main") {
   const extensions = (mode) => [
     history(),
     drawSelection(),
+    highlightActiveLine(),
     dropCursor(),
     rectangularSelection(),
     EditorState.allowMultipleSelections.of(true),

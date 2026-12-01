@@ -9,6 +9,7 @@
   import { app } from "../../lib/app.svelte";
   import { call, run } from "../../lib/host";
   import Checkbox from "./Checkbox.svelte";
+  import Modal from "./Modal.svelte";
   import Segmented from "./Segmented.svelte";
 
   interface RawGraph {
@@ -185,6 +186,18 @@
     };
   }
   let palette = colours();
+
+  $effect(() => {
+    // Re-read CSS tokens when appearance, theme, or accent changes while Graph is open.
+    void app.state.isDark;
+    void app.state.settings.darkTheme;
+    void app.state.settings.lightTheme;
+    void app.state.settings.accent;
+    requestAnimationFrame(() => {
+      palette = colours();
+      scheduleDraw();
+    });
+  });
 
   let drawRaf = 0;
   let canvasBox: DOMRect | null = null;
@@ -440,18 +453,16 @@
   });
 
   function onKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && query) {
       event.preventDefault();
       event.stopPropagation();
-      if (query) query = "";
-      else close();
+      query = "";
     }
   }
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="backdrop" role="dialog" aria-modal="true" aria-label="Graph view" tabindex="-1" onkeydown={onKeydown}>
-  <div class="panel">
+<Modal width={1200} label="Graph view" panelClass="graph-modal" closeOnBackdrop onclose={close} onkeydown={onKeydown}>
+  <div class="graph-shell">
     <header>
       <span class="title"><Waypoints size={16} /> Graph</span>
       <Segmented
@@ -474,8 +485,7 @@
           onchange={(value) => (depth = Number(value))}
         />
       {/if}
-      <!-- svelte-ignore a11y_autofocus -->
-      <input class="text-field search" type="search" placeholder="Find a note" aria-label="Find a note" bind:value={query} autofocus />
+      <input class="text-field search" type="search" placeholder="Find a note" aria-label="Find a note" bind:value={query} data-autofocus />
       <Checkbox label="Unlinked notes" checked={showOrphans} onchange={(checked) => (showOrphans = checked)} />
       <Checkbox label="Notes not created yet" checked={showMissing} onchange={(checked) => (showMissing = checked)} />
       <span class="spacer"></span>
@@ -502,26 +512,21 @@
       <div class="hint">Drag to move · Scroll to zoom · Click a note to open it · Ctrl+click for a new tab</div>
     </div>
   </div>
-</div>
+</Modal>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 50;
-    padding: 24px;
-    background: rgba(0, 0, 0, 0.45);
-    animation: fade-in 0.12s ease-out;
+  :global(.panel.graph-modal) {
+    width: calc(100vw - 48px) !important;
+    height: calc(100vh - 48px);
+    max-width: none;
+    max-height: none;
+    background: var(--ui-editor);
   }
-  .panel {
+  .graph-shell {
     height: 100%;
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--ui-strong-border);
-    border-radius: 12px;
-    background: var(--ui-editor);
     overflow: hidden;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
   }
   header {
     display: flex;

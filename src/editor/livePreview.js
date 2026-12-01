@@ -10,6 +10,7 @@ import { isMediaEmbed } from "./media.js";
 import { inlineElement, inlineImage, inlineMark, pairInlineTags } from "./html.js";
 import { toggledTaskStatus } from "./commands.js";
 import { foldStatus } from "./folds.js";
+import { isKnownNoteTarget } from "./completions.js";
 import { modKey } from "./platform.js";
 
 // ---------- Widgets ----------
@@ -176,6 +177,40 @@ class RuleWidget extends WidgetType {
   }
 }
 
+const SVG_ATTRS = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
+const FOLD_CHEVRON_SVG = `<svg width="13" height="13" ${SVG_ATTRS}><polyline points="6 9 12 15 18 9"/></svg>`;
+
+/** Semantic Lucide-style icons for callout types (REQUIREMENTS ED-17). */
+const CALLOUT_ICONS = {
+  note: `<svg width="15" height="15" ${SVG_ATTRS}><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
+  info: `<svg width="15" height="15" ${SVG_ATTRS}><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`,
+  abstract: `<svg width="15" height="15" ${SVG_ATTRS}><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg>`,
+  todo: `<svg width="15" height="15" ${SVG_ATTRS}><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`,
+  tip: `<svg width="15" height="15" ${SVG_ATTRS}><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>`,
+  success: `<svg width="15" height="15" ${SVG_ATTRS}><polyline points="20 6 9 17 4 12"/></svg>`,
+  question: `<svg width="15" height="15" ${SVG_ATTRS}><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>`,
+  example: `<svg width="15" height="15" ${SVG_ATTRS}><line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/></svg>`,
+  warning: `<svg width="15" height="15" ${SVG_ATTRS}><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>`,
+  failure: `<svg width="15" height="15" ${SVG_ATTRS}><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>`,
+  danger: `<svg width="15" height="15" ${SVG_ATTRS}><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+  bug: `<svg width="15" height="15" ${SVG_ATTRS}><path d="m8 2 1.88 1.88"/><path d="M14.12 3.88 16 2"/><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/></svg>`,
+  quote: `<svg width="15" height="15" ${SVG_ATTRS}><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z"/></svg>`,
+};
+
+function calloutIconSvg(type) {
+  const key = type.toLowerCase();
+  if (CALLOUT_ICONS[key]) return CALLOUT_ICONS[key];
+  if (key === "summary") return CALLOUT_ICONS.abstract;
+  if (key === "hint") return CALLOUT_ICONS.tip;
+  if (key === "check" || key === "done") return CALLOUT_ICONS.success;
+  if (key === "help" || key === "faq") return CALLOUT_ICONS.question;
+  if (key === "caution" || key === "attention") return CALLOUT_ICONS.warning;
+  if (key === "fail" || key === "missing") return CALLOUT_ICONS.failure;
+  if (key === "error") return CALLOUT_ICONS.danger;
+  if (key === "cite") return CALLOUT_ICONS.quote;
+  return CALLOUT_ICONS.note;
+}
+
 class CalloutTitleWidget extends WidgetType {
   constructor(type, showLabel, fold) {
     super();
@@ -195,10 +230,12 @@ class CalloutTitleWidget extends WidgetType {
       title.classList.add("is-foldable");
       const chevron = document.createElement("span");
       chevron.className = "cm-fold-chevron" + (this.fold.folded ? " is-folded" : "");
+      chevron.innerHTML = FOLD_CHEVRON_SVG;
       title.appendChild(chevron);
     }
     const icon = document.createElement("span");
     icon.className = "cm-callout-icon";
+    icon.innerHTML = calloutIconSvg(this.type);
     title.appendChild(icon);
     if (this.showLabel) {
       title.appendChild(document.createTextNode(this.type.charAt(0).toUpperCase() + this.type.slice(1)));
@@ -527,7 +564,8 @@ function buildDecorations(view) {
             let textFrom = pipe >= 0 && !lineActive ? node.from + 3 + pipe : node.from + 2;
             // [[#Heading]] in the same note reads as "Heading".
             if (pipe < 0 && !lineActive && inner.startsWith("#")) textFrom += inner.startsWith("#^") ? 2 : 1;
-            mark(textFrom, node.to - 2, { class: "cm-wikilink", attributes: { "data-target": target } });
+            const linkClass = isKnownNoteTarget(target) ? "cm-wikilink" : "cm-wikilink cm-wikilink-unresolved";
+            mark(textFrom, node.to - 2, { class: linkClass, attributes: { "data-target": target } });
             if (lineActive) {
               formatting(node.from, node.from + 2);
               formatting(node.to - 2, node.to);
@@ -662,7 +700,7 @@ function buildDecorations(view) {
                 lineClass(first.from, "cm-codeblock-fence");
                 hide(first.from, first.to);
                 if (last.number !== first.number && /^\s*(```|~~~)/.test(last.text)) {
-                  lineClass(last.from, "cm-codeblock-fence");
+                  lineClass(last.from, "cm-codeblock-fence cm-codeblock-closing-fence");
                   hide(last.from, last.to);
                 }
               }

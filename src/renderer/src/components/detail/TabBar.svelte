@@ -16,6 +16,8 @@
 
   let strip = $state<HTMLDivElement>();
   let available = $state(0);
+  let fadeLeft = $state(false);
+  let fadeRight = $state(false);
   const tabWidth = $derived(Math.min(240, Math.max(120, (available - 12) / Math.max(tabs.length, 1) - 2)));
 
   let hovered = $state<string | null>(null);
@@ -26,19 +28,48 @@
   /** moveTab lands the tab where the target was: after it when moving right, before it when moving left. */
   const dropAfter = $derived(dragging !== null && dropTarget !== null && indexOf(dragging) < indexOf(dropTarget));
 
-  // Keep the active tab in view.
+  function updateOverflow() {
+    if (!strip) return;
+    fadeLeft = strip.scrollLeft > 4;
+    fadeRight = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 4;
+  }
+
+  // Keep the active tab in view and refresh edge fades.
   $effect(() => {
     const id = activeId;
     void tabs.length;
+    void available;
     void tick().then(() => {
       const element = strip?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(id ?? "")}"]`);
       element?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+      updateOverflow();
     });
   });
 
   function onWheel(event: WheelEvent) {
     if (!strip || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
     strip.scrollLeft += event.deltaY;
+    updateOverflow();
+  }
+
+  function onTabKeydown(event: KeyboardEvent, tab: TabView) {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      run("activateTab", tab.id);
+      return;
+    }
+    const index = indexOf(tab.id);
+    let next = -1;
+    if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = tabs.length - 1;
+    if (next >= 0 && tabs[next]) {
+      event.preventDefault();
+      const target = tabs[next]!;
+      run("activateTab", target.id);
+      void tick().then(() => strip?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(target.id)}"]`)?.focus());
+    }
   }
 
   function onAuxClick(event: MouseEvent, tab: TabView) {
@@ -97,7 +128,19 @@
 </script>
 
 <div class="tab-bar">
-  <div class="strip" role="tablist" aria-label="Open tabs" bind:this={strip} bind:clientWidth={available} onwheel={onWheel}>
+  <div
+    class="strip"
+    class:fade-left={fadeLeft}
+    class:fade-right={fadeRight}
+    role="tablist"
+    tabindex="-1"
+    aria-label="Open tabs"
+    bind:this={strip}
+    bind:clientWidth={available}
+    onwheel={onWheel}
+    onscroll={updateOverflow}
+    ondblclick={(event) => event.target === strip && run("newTab")}
+  >
     {#each tabs as tab (tab.id)}
       {@const isActive = tab.id === activeId}
       {@const isHovered = hovered === tab.id}
@@ -116,7 +159,7 @@
         data-tab-id={tab.id}
         draggable="true"
         onclick={() => run("activateTab", tab.id)}
-        onkeydown={(event) => (event.key === "Enter" || event.key === " ") && run("activateTab", tab.id)}
+        onkeydown={(event) => onTabKeydown(event, tab)}
         onmousedown={(event) => event.button === 1 && event.preventDefault()}
         onauxclick={(event) => onAuxClick(event, tab)}
         oncontextmenu={(event) => onContextMenu(event, tab)}
@@ -148,7 +191,7 @@
               <Pin size={11} strokeWidth={2.2} />
               {#if tab.isDirty}<span class="dot small" aria-label="Unsaved changes"></span>{/if}
             </button>
-          {:else if isHovered || isActive}
+          {:else if isHovered}
             <button
               class="close"
               tabindex="-1"
@@ -166,6 +209,20 @@
             <span class="warning" aria-label="Needs attention"><TriangleAlert size={12} strokeWidth={2.2} /></span>
           {:else if tab.isDirty}
             <span class="dot" aria-label="Unsaved changes"></span>
+          {:else if isActive}
+            <button
+              class="close"
+              tabindex="-1"
+              aria-label="Close {tab.title}"
+              title="Close (Ctrl+W)"
+              draggable="false"
+              onclick={(event) => {
+                event.stopPropagation();
+                run("closeTab", tab.id);
+              }}
+            >
+              <X size={12} strokeWidth={2.4} />
+            </button>
           {/if}
         </span>
       </div>
@@ -200,6 +257,15 @@
   .strip::-webkit-scrollbar {
     display: none;
   }
+  .strip.fade-left {
+    mask-image: linear-gradient(90deg, transparent, #000 18px);
+  }
+  .strip.fade-right {
+    mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
+  }
+  .strip.fade-left.fade-right {
+    mask-image: linear-gradient(90deg, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+  }
   .tab {
     position: relative;
     flex: none;
@@ -213,7 +279,7 @@
     border-radius: 7px 7px 0 0;
     color: var(--ui-text-2);
     font-size: 13px;
-    transition: background-color 0.1s;
+    transition: background-color 0.1s, color 0.1s;
   }
   .tab:hover:not(.active) {
     background: var(--ui-chip);
@@ -223,7 +289,16 @@
     border-color: var(--ui-border);
     color: var(--ui-text);
     font-weight: 600;
-    box-shadow: inset 0 2px 0 var(--ui-accent);
+  }
+  .tab.active::after {
+    content: "";
+    position: absolute;
+    top: -1px;
+    left: 8px;
+    right: 8px;
+    height: 2px;
+    border-radius: 0 0 2px 2px;
+    background: var(--ui-accent);
   }
   .tab:focus-visible {
     outline-offset: -2px;

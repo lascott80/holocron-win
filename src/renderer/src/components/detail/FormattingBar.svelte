@@ -151,7 +151,7 @@
     </button>
     <button class="format-button" class:open={moreOpen} title="More formatting" aria-label="More formatting"
       aria-haspopup="menu" aria-expanded={moreOpen} data-menu-trigger bind:this={moreButton}
-      onmousedown={keepFocus} onclick={openMoreMenu}><Ellipsis size={18} /></button>
+      onmousedown={keepFocus} onclick={openMoreMenu}><Ellipsis size={15} strokeWidth={1.9} /></button>
   </div>
   <div class="spacer"></div>
   <button

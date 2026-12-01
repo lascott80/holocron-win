@@ -12,7 +12,14 @@
 {#if toast}
   <div class="toast-layer">
     {#key toast.id}
-      <div class="toast">
+      <div
+        class="toast"
+        role="status"
+        onpointerenter={() => run("pauseToast")}
+        onpointerleave={() => run("resumeToast")}
+        onfocusin={() => run("pauseToast")}
+        onfocusout={() => run("resumeToast")}
+      >
         <span class="icon" class:warning={toast.isWarning}>
           {#if toast.isWarning}<TriangleAlert size={16} />{:else}<CircleCheck size={16} />{/if}
         </span>
@@ -48,7 +55,8 @@
     padding: 8px 8px 8px 14px;
     border: 1px solid var(--ui-strong-border);
     border-radius: 10px;
-    background: var(--ui-panel);
+    background: var(--ui-overlay-translucent, var(--ui-overlay));
+    backdrop-filter: blur(14px);
     box-shadow: var(--ui-shadow);
     color: var(--ui-text);
     font-size: 13px;

@@ -160,6 +160,9 @@ function renderScalar(text) {
 
 // After an edit the panel is redrawn; this names the field to put the cursor back in.
 let pendingFocus = null;
+/** Views whose inline properties header is currently collapsed. */
+const collapsedViews = new WeakSet();
+const PROP_CHEVRON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
 
 function apply(view, changes) {
   if (!changes.length) return;
@@ -185,11 +188,38 @@ class PropertiesWidget extends WidgetType {
   }
   toDOM(view) {
     const root = element("div", "cm-properties");
+    const isCollapsed = collapsedViews.has(view);
+    if (isCollapsed) root.classList.add("is-collapsed");
+
+    const header = element("button", "cm-properties-header");
+    header.type = "button";
+    header.setAttribute("aria-expanded", String(!isCollapsed));
+    const chevron = element("span", "cm-properties-chevron");
+    chevron.innerHTML = PROP_CHEVRON;
+    const title = element("span", "cm-properties-title", "Properties");
+    const count = element("span", "cm-properties-count", String(this.properties.length));
+    header.append(chevron, title, count);
+    header.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      const next = !root.classList.contains("is-collapsed");
+      if (next) collapsedViews.add(view);
+      else collapsedViews.delete(view);
+      root.classList.toggle("is-collapsed", next);
+      header.setAttribute("aria-expanded", String(!next));
+    });
+    root.appendChild(header);
+
+    const body = element("div", "cm-properties-body");
     const set = (key, value) => apply(view, setPropertyChanges(view.state.doc, key, value));
-    if (!this.properties.length && !this.canEdit) root.appendChild(element("div", "cm-property-empty", "No properties"));
-    for (const property of this.properties) root.appendChild(this.row(view, property, set));
-    if (this.canEdit) root.appendChild(this.footer(view, set));
+    if (!this.properties.length && !this.canEdit) body.appendChild(element("div", "cm-property-empty", "No properties"));
+    for (const property of this.properties) body.appendChild(this.row(view, property, set));
+    if (this.canEdit) body.appendChild(this.footer(view, set));
+    root.appendChild(body);
+
     if (pendingFocus) {
+      collapsedViews.delete(view);
+      root.classList.remove("is-collapsed");
+      header.setAttribute("aria-expanded", "true");
       const wanted = pendingFocus;
       requestAnimationFrame(() => {
         const target = [...root.querySelectorAll("[data-focus-key]")].find(

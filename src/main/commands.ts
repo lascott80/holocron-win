@@ -323,6 +323,8 @@ export function createCommands(app: HolocronApp): Record<string, Command> {
     }),
     runToastAction: withVault((vault) => vault.runToastAction()),
     dismissToast: withVault((vault) => vault.dismissToast()),
+    pauseToast: withVault((vault) => vault.pauseToast()),
+    resumeToast: withVault((vault) => vault.resumeToast()),
     resolveConflict: withVault((vault, choice) => {
       if (choice === "mine" || choice === "disk" || choice === "merge" || choice === "both") vault.resolveConflict(choice);
     }),

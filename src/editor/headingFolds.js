@@ -195,6 +195,7 @@ class HeadingChevron extends WidgetType {
     button.setAttribute("aria-expanded", String(!this.folded));
     const chevron = document.createElement("span");
     chevron.className = "cm-heading-fold-chevron";
+    chevron.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
     button.appendChild(chevron);
     return button;
   }
