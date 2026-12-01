@@ -5,7 +5,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Simulation, type SimulationLinkDatum, type SimulationNodeDatum } from "d3-force";
-  import { Waypoints, X } from "@lucide/svelte";
+  import { Maximize, Minus, Plus, Waypoints, X } from "@lucide/svelte";
   import { app } from "../../lib/app.svelte";
   import { call, run } from "../../lib/host";
   import Checkbox from "./Checkbox.svelte";
@@ -21,6 +21,8 @@
     title: string;
     titleLower: string;
     shortTitle: string;
+    folder: string;
+    primaryTag: string;
     missing: boolean;
     degree: number;
     r: number;
@@ -30,12 +32,22 @@
   let raw = $state<RawGraph | null>(null);
   let scope = $state<"vault" | "local">(app.graphScope);
   let depth = $state(app.graphDepth);
+  let colorBy = $state<"none" | "folder" | "tag">("none");
+  let activeGroup = $state<string | null>(null);
   let showOrphans = $state(true);
   let showMissing = $state(false);
   let query = $state("");
   let canvas = $state<HTMLCanvasElement>();
   let stage = $state<HTMLDivElement>();
   let counts = $state({ nodes: 0, links: 0 });
+  let legend = $state<{ name: string; color: string; count: number }[]>([]);
+  let hintFaded = $state(false);
+  let zoomPct = $state(100);
+
+  $effect(() => {
+    const timer = setTimeout(() => (hintFaded = true), 4500);
+    return () => clearTimeout(timer);
+  });
 
   const current = $derived(app.doc?.path ?? null);
   const close = () => (app.graphOpen = false);
@@ -84,11 +96,14 @@
     nodes = [...keep].map((id) => {
       const node = byId.get(id)!;
       const old = previous.get(id);
+      const slash = id.indexOf("/");
       return {
         id,
         title: node.title,
         titleLower: node.title.toLowerCase(),
         shortTitle: node.title.length > 40 ? node.title.slice(0, 39) + "…" : node.title,
+        folder: slash > 0 ? id.slice(0, slash) : "Vault root",
+        primaryTag: node.tags[0] ? `#${node.tags[0]}` : "Untagged",
         missing: node.missing,
         degree: 0,
         r: 3.5,
@@ -175,6 +190,7 @@
   function colours() {
     const style = getComputedStyle(document.documentElement);
     const get = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
+    const rgb = (name: string, fallback: string) => `rgb(${get(name, fallback)})`;
     return {
       node: get("--ui-text-3", "#888"),
       missing: get("--ui-faint", "#aaa"),
@@ -183,9 +199,74 @@
       text: get("--ui-text", "#222"),
       label: get("--ui-text-2", "#555"),
       background: get("--ui-editor", "#fff"),
+      groups: [
+        rgb("--hc-callout-blue", "90, 180, 255"),
+        rgb("--hc-callout-green", "61, 214, 140"),
+        rgb("--hc-callout-purple", "176, 148, 255"),
+        rgb("--hc-callout-yellow", "232, 193, 90"),
+        rgb("--hc-callout-red", "255, 107, 107"),
+        "#38BDF8",
+        "#FB923C",
+        "#F472B6",
+      ],
     };
   }
   let palette = colours();
+  let groupColorMap = new Map<string, string>();
+
+  function refreshGroups() {
+    groupColorMap = new Map();
+    if (colorBy === "none") {
+      legend = [];
+      activeGroup = null;
+      return;
+    }
+    const tallies = new Map<string, number>();
+    for (const node of nodes) {
+      if (node.missing) continue;
+      const g = colorBy === "folder" ? node.folder : node.primaryTag;
+      tallies.set(g, (tallies.get(g) ?? 0) + 1);
+    }
+    const ranked = [...tallies.entries()].sort((a, b) => b[1] - a[1]);
+    const top = ranked.slice(0, palette.groups.length);
+    const entries: { name: string; color: string; count: number }[] = [];
+    top.forEach(([name, count], idx) => {
+      const color = palette.groups[idx]!;
+      groupColorMap.set(name, color);
+      entries.push({ name, color, count });
+    });
+    legend = entries;
+    if (activeGroup && !groupColorMap.has(activeGroup)) activeGroup = null;
+  }
+
+  function zoomBy(factor: number) {
+    userMoved = true;
+    hintFaded = true;
+    const k = Math.max(0.15, Math.min(4, view.k * factor));
+    const scale = k / view.k;
+    view = { k, x: view.x * scale, y: view.y * scale };
+    scheduleDraw();
+  }
+
+  function resetZoom() {
+    userMoved = true;
+    hintFaded = true;
+    const scale = 1 / view.k;
+    view = { k: 1, x: view.x * scale, y: view.y * scale };
+    scheduleDraw();
+  }
+
+  $effect(() => {
+    void colorBy;
+    void counts.nodes;
+    refreshGroups();
+    scheduleDraw();
+  });
+
+  $effect(() => {
+    void activeGroup;
+    scheduleDraw();
+  });
 
   $effect(() => {
     // Re-read CSS tokens when appearance, theme, or accent changes while Graph is open.
@@ -195,6 +276,7 @@
     void app.state.settings.accent;
     requestAnimationFrame(() => {
       palette = colours();
+      refreshGroups();
       scheduleDraw();
     });
   });
@@ -223,12 +305,22 @@
     const ox = view.x + size.width / 2;
     const oy = view.y + size.height / 2;
     const k = view.k;
+    const nextPct = Math.round(k * 100);
+    if (zoomPct !== nextPct) zoomPct = nextPct;
     const rScale = Math.max(0.6, Math.min(k, 1.6));
     const labelScale = Math.min(k, 1.6);
 
+    const nodeGroup = (node: Node) => (colorBy === "folder" ? node.folder : colorBy === "tag" ? node.primaryTag : "");
+    const isMatch = (node: Node) => {
+      if (needle && !node.titleLower.includes(needle)) return false;
+      if (activeGroup && nodeGroup(node) !== activeGroup) return false;
+      return true;
+    };
+    const hasFilter = Boolean(needle || activeGroup);
+
     // Batch edges into at most 2 Canvas 2D stroke calls (inactive vs focused).
     context.lineWidth = 1;
-    context.globalAlpha = focus || needle ? 0.12 : 0.55;
+    context.globalAlpha = focus || hasFilter ? 0.12 : 0.55;
     context.strokeStyle = palette.link;
     context.beginPath();
     let hasActiveLink = false;
@@ -253,26 +345,41 @@
       context.stroke();
     }
 
-    // Batch filled circles by (color, alpha) so thousands of nodes take ~4 fill calls.
-    const buckets: { color: string; alpha: number; items: Node[] }[] = [
-      { color: palette.node, alpha: 0.2, items: [] },
-      { color: palette.node, alpha: 1, items: [] },
-      { color: palette.accent, alpha: 0.2, items: [] },
-      { color: palette.accent, alpha: 1, items: [] },
-    ];
+    // Subtle radial glow halo behind the currently open note and hovered node.
+    for (const node of nodes) {
+      if (node.id !== current && node !== focus) continue;
+      const px = (node.x ?? 0) * k + ox;
+      const py = (node.y ?? 0) * k + oy;
+      const r = node.r * rScale;
+      context.globalAlpha = node === focus ? 0.28 : 0.2;
+      context.fillStyle = palette.accent;
+      context.beginPath();
+      context.arc(px, py, r + 6, 0, Math.PI * 2);
+      context.fill();
+    }
+
+    // Batch filled circles by (color, alpha) so thousands of nodes take minimal fill calls.
+    const bucketMap = new Map<string, { color: string; alpha: number; items: Node[] }>();
     const missingNodes: { node: Node; dim: boolean }[] = [];
     for (const node of nodes) {
-      const match = !needle || node.titleLower.includes(needle);
+      const match = isMatch(node);
       const dim = focus ? node !== focus && !lit?.has(node.id) : !match;
       if (node.missing && node.id !== current && node !== focus) {
         missingNodes.push({ node, dim });
         continue;
       }
       const isAccent = node.id === current || node === focus;
-      buckets[(isAccent ? 2 : 0) + (dim ? 0 : 1)]!.items.push(node);
+      const color = isAccent ? palette.accent : (colorBy !== "none" ? (groupColorMap.get(nodeGroup(node)) ?? palette.node) : palette.node);
+      const alpha = dim ? 0.18 : 1;
+      const key = `${color}\0${alpha}`;
+      let bucket = bucketMap.get(key);
+      if (!bucket) {
+        bucket = { color, alpha, items: [] };
+        bucketMap.set(key, bucket);
+      }
+      bucket.items.push(node);
     }
-    for (const bucket of buckets) {
-      if (!bucket.items.length) continue;
+    for (const bucket of bucketMap.values()) {
       context.globalAlpha = bucket.alpha;
       context.fillStyle = bucket.color;
       context.beginPath();
@@ -308,8 +415,8 @@
     context.textAlign = "center";
     context.textBaseline = "top";
     for (const node of nodes) {
-      const match = !needle || node.titleLower.includes(needle);
-      const show = node === focus || lit?.has(node.id) || node.id === current || (needle && match) || (!focus && k >= 1.25) || (!focus && !needle && node.degree >= 8 && k >= 0.8);
+      const match = isMatch(node);
+      const show = node === focus || lit?.has(node.id) || node.id === current || (hasFilter && match) || (!focus && k >= 1.25) || (!focus && !hasFilter && node.degree >= 8 && k >= 0.8);
       if (!show) continue;
       const px = (node.x ?? 0) * k + ox;
       const py = (node.y ?? 0) * k + oy;
@@ -485,6 +592,16 @@
           onchange={(value) => (depth = Number(value))}
         />
       {/if}
+      <Segmented
+        label="Colour by"
+        options={[
+          { value: "none", label: "Uniform" },
+          { value: "folder", label: "Folder" },
+          { value: "tag", label: "Tag" },
+        ]}
+        value={colorBy}
+        onchange={(value) => (colorBy = value)}
+      />
       <input class="text-field search" type="search" placeholder="Find a note" aria-label="Find a note" bind:value={query} data-autofocus />
       <Checkbox label="Unlinked notes" checked={showOrphans} onchange={(checked) => (showOrphans = checked)} />
       <Checkbox label="Notes not created yet" checked={showMissing} onchange={(checked) => (showMissing = checked)} />
@@ -496,7 +613,10 @@
     <div class="stage" bind:this={stage}>
       <canvas
         bind:this={canvas}
-        onpointerdown={onPointerDown}
+        onpointerdown={(event) => {
+          hintFaded = true;
+          onPointerDown(event);
+        }}
         onpointermove={onPointerMove}
         onpointerup={onPointerUp}
         onpointerleave={() => {
@@ -506,10 +626,33 @@
           }
         }}
       ></canvas>
+      {#if legend.length > 0}
+        <div class="legend" role="group" aria-label="Colour groups">
+          {#each legend as item (item.name)}
+            <button
+              class="legend-item"
+              class:active={activeGroup === item.name}
+              onclick={() => (activeGroup = activeGroup === item.name ? null : item.name)}
+              title="Highlight {item.name} ({item.count})"
+            >
+              <span class="legend-dot" style:background={item.color}></span>
+              <span class="legend-name">{item.name}</span>
+              <span class="legend-count">{item.count}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+      <div class="zoom-controls">
+        <button class="zoom-btn" title="Zoom out" aria-label="Zoom out" onclick={() => zoomBy(1 / 1.25)}><Minus size={13} /></button>
+        <button class="zoom-pct" title="Reset to 100%" onclick={resetZoom}>{zoomPct}%</button>
+        <button class="zoom-btn" title="Zoom in" aria-label="Zoom in" onclick={() => zoomBy(1.25)}><Plus size={13} /></button>
+        <span class="zoom-sep"></span>
+        <button class="zoom-btn" title="Fit graph" aria-label="Fit graph" onclick={refit}><Maximize size={13} /></button>
+      </div>
       {#if raw && counts.nodes === 0}
         <div class="empty">{scope === "local" && !current ? "Open a note to see its links." : "No notes to show."}</div>
       {/if}
-      <div class="hint">Drag to move · Scroll to zoom · Click a note to open it · Ctrl+click for a new tab</div>
+      <div class="hint" class:faded={hintFaded}>Drag to move · Scroll to zoom · Click a note to open it · Ctrl+click for a new tab</div>
     </div>
   </div>
 </Modal>
@@ -592,14 +735,117 @@
     padding: 4px 10px;
     border-radius: 6px;
     background: color-mix(in srgb, var(--ui-panel) 85%, transparent);
+    backdrop-filter: blur(8px);
     color: var(--ui-text-3);
     font-size: 11.5px;
     pointer-events: none;
     white-space: nowrap;
+    transition: opacity 0.4s ease;
   }
-  @keyframes fade-in {
-    from {
-      opacity: 0;
-    }
+  .hint.faded {
+    opacity: 0;
+  }
+  .legend {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-width: 210px;
+    padding: 6px;
+    border: 1px solid var(--ui-strong-border);
+    border-radius: 9px;
+    background: var(--ui-overlay-translucent, var(--ui-overlay));
+    backdrop-filter: blur(12px);
+    box-shadow: var(--hc-shadow-sm, 0 6px 18px rgba(0, 0, 0, 0.2));
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 3px 7px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ui-text-2);
+    font-size: 11.5px;
+    text-align: left;
+    transition: background-color 0.1s, color 0.1s;
+  }
+  .legend-item:hover {
+    background: var(--ui-chip);
+    color: var(--ui-text);
+  }
+  .legend-item.active {
+    background: rgba(var(--ui-accent-rgb), 0.16);
+    color: var(--ui-strong);
+    font-weight: 600;
+  }
+  .legend-dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+  }
+  .legend-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .legend-count {
+    flex: none;
+    font-size: 10.5px;
+    color: var(--ui-text-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .zoom-controls {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--ui-strong-border);
+    border-radius: 8px;
+    background: var(--ui-overlay-translucent, var(--ui-overlay));
+    backdrop-filter: blur(12px);
+    box-shadow: var(--hc-shadow-sm, 0 6px 18px rgba(0, 0, 0, 0.2));
+  }
+  .zoom-btn,
+  .zoom-pct {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 24px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ui-text-2);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    transition: background-color 0.1s, color 0.1s;
+  }
+  .zoom-btn {
+    width: 24px;
+    padding: 0;
+  }
+  .zoom-pct {
+    min-width: 44px;
+    padding: 0 6px;
+  }
+  .zoom-btn:hover,
+  .zoom-pct:hover {
+    background: var(--ui-chip);
+    color: var(--ui-text);
+  }
+  .zoom-sep {
+    width: 1px;
+    height: 14px;
+    margin: 0 2px;
+    background: var(--ui-border);
   }
 </style>

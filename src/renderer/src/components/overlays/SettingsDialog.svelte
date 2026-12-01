@@ -2,7 +2,7 @@
      Toggles apply at once; text fields save shortly after typing stops and are trimmed on blur. -->
 <script lang="ts">
   import { onDestroy, type Snippet } from "svelte";
-  import { Files, Keyboard, Palette, RotateCcw, Settings2, Type, X } from "@lucide/svelte";
+  import { CircleX, Files, Keyboard, Palette, RotateCcw, Search, Settings2, Type, X } from "@lucide/svelte";
   import { hotkeyConflicts, recordHotkey } from "@shared/hotkeys";
   import { dailyNotePath } from "@core/dailyNotes";
   import {
@@ -45,6 +45,61 @@
   ];
   const tab = $derived(app.settings.settingsTab);
   const s = $derived(app.settings);
+
+  // ---- Global settings search & tab scroll reset ----
+  let settingsSearch = $state("");
+  let contentEl = $state<HTMLDivElement>();
+  $effect(() => {
+    void tab;
+    if (contentEl) contentEl.scrollTop = 0;
+  });
+
+  const SEARCH_INDEX: { label: string; keywords: string; tab: SettingsTab; section: string }[] = [
+    { label: "Reopen last vault", keywords: "startup launch reopen vault", tab: "general", section: "General" },
+    { label: "Update links on move / rename", keywords: "links wikilinks heading rename", tab: "general", section: "General" },
+    { label: "Name notes from first line", keywords: "auto title rename first line", tab: "general", section: "General" },
+    { label: "Auto-merge external changes", keywords: "sync conflict disk merge", tab: "general", section: "General" },
+    { label: "Quick capture shortcut & target", keywords: "capture global hotkey daily inbox", tab: "general", section: "General" },
+    { label: "Run in background / Launch at login", keywords: "tray startup windows background", tab: "general", section: "General" },
+    { label: "Spell check & languages", keywords: "spelling dictionary language", tab: "general", section: "General" },
+    { label: "Version history", keywords: "snapshots backup restore history", tab: "general", section: "General" },
+    { label: "Automatic updates", keywords: "check updates release version", tab: "general", section: "General" },
+    { label: "Appearance (System / Dark / Light)", keywords: "mode dark light system", tab: "appearance", section: "Appearance" },
+    { label: "Dark & Light colour themes", keywords: "theme catppuccin tokyo night dracula nord warm paper rose pine solarized", tab: "appearance", section: "Appearance" },
+    { label: "Crystal accent colour", keywords: "kyber sith jedi gold accent color", tab: "appearance", section: "Appearance" },
+    { label: "Interface font", keywords: "ui font segoe", tab: "appearance", section: "Appearance" },
+    { label: "CSS snippets", keywords: "custom css style snippets", tab: "appearance", section: "Appearance" },
+    { label: "Formatting bar", keywords: "toolbar formatting buttons", tab: "editor", section: "Editor" },
+    { label: "Editor & Reading View font", keywords: "font size mono serif system jetbrains", tab: "editor", section: "Editor" },
+    { label: "Readable line length & width", keywords: "column width line length spacing paragraph", tab: "editor", section: "Editor" },
+    { label: "Typewriter scrolling", keywords: "typewriter center scroll focus", tab: "editor", section: "Editor" },
+    { label: "Show markdown (Live Preview)", keywords: "reveal markup cursor line", tab: "editor", section: "Editor" },
+    { label: "Images in dark themes", keywords: "dim invert dark images", tab: "editor", section: "Editor" },
+    { label: "Code block line numbers", keywords: "linenos code numbers", tab: "editor", section: "Editor" },
+    { label: "Sticky heading trail", keywords: "breadcrumb headings scroll trail", tab: "editor", section: "Editor" },
+    { label: "Backlinks in note", keywords: "mentions linked backlinks bottom", tab: "editor", section: "Editor" },
+    { label: "Fetch link titles on paste", keywords: "paste url title fetch", tab: "editor", section: "Editor" },
+    { label: "Attachments folder & layout", keywords: "images attachments per note folder", tab: "editor", section: "Editor" },
+    { label: "Keyboard shortcuts & hotkeys", keywords: "keybindings shortcuts rebind", tab: "hotkeys", section: "Hotkeys" },
+    { label: "Templates & Daily Notes", keywords: "daily notes format folder template", tab: "templates", section: "Templates" },
+  ];
+
+  const searchHits = $derived.by(() => {
+    const q = settingsSearch.trim().toLowerCase();
+    if (!q) return [];
+    const words = q.split(/\s+/).filter(Boolean);
+    return SEARCH_INDEX.filter((item) => {
+      const hay = `${item.label} ${item.keywords} ${item.section}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+  });
+
+  function jumpToSetting(targetTab: SettingsTab) {
+    const q = settingsSearch.trim();
+    app.setSetting("settingsTab", targetTab);
+    if (targetTab === "hotkeys" && q) hotkeyFilter = q;
+    settingsSearch = "";
+  }
 
   // ---- Text fields ----
   type TextKey = "attachmentFolder" | "templatesFolder" | "dailyNoteFolder" | "dailyNoteFormat" | "dailyNoteTemplate" | "quickCaptureInbox" | "editorFontFamily" | "readingFontFamily" | "uiFontFamily";
@@ -321,6 +376,7 @@
         | "showFormattingBar"
         | "openDailyNoteOnLaunch"
         | "readableLineLength"
+        | "typewriterMode"
         | "backlinksInNote"
         | "checkForUpdates"
         | "quickCaptureEnabled"
@@ -466,20 +522,61 @@
 <Modal width={860} labelledby="settings-title" onclose={close} panelClass="settings" focusPanel>
   <header>
     <h2 id="settings-title">Settings</h2>
+    <div class="header-search">
+      <Search size={13} />
+      <input
+        type="text"
+        bind:value={settingsSearch}
+        placeholder="Search settings…"
+        aria-label="Search settings"
+        spellcheck="false"
+        autocomplete="off"
+      />
+      {#if settingsSearch}
+        <button class="search-clear" aria-label="Clear search" onclick={() => (settingsSearch = "")}><CircleX size={13} /></button>
+      {/if}
+    </div>
     <button class="icon-button" aria-label="Close" title="Close (Esc)" onclick={close}><X size={16} /></button>
   </header>
 
   <div class="body">
     <nav aria-label="Settings sections">
       {#each tabs as item (item.value)}
-        <button class="nav-item" class:selected={tab === item.value} aria-current={tab === item.value ? "page" : undefined} onclick={() => app.setSetting("settingsTab", item.value)}>
+        <button
+          class="nav-item"
+          class:selected={!settingsSearch.trim() && tab === item.value}
+          aria-current={!settingsSearch.trim() && tab === item.value ? "page" : undefined}
+          onclick={() => {
+            settingsSearch = "";
+            app.setSetting("settingsTab", item.value);
+          }}
+        >
           <item.icon size={16} />
           {item.label}
         </button>
       {/each}
     </nav>
 
-    <div class="content">
+    <div class="content" bind:this={contentEl}>
+      {#if settingsSearch.trim()}
+        <div class="search-results pane-enter">
+          <h3 class="section-label first">Matching settings</h3>
+          {#if searchHits.length === 0}
+            <p class="search-empty">No settings match “{settingsSearch.trim()}”.</p>
+          {:else}
+            <div class="group">
+              {#each searchHits as hit (hit.label)}
+                <button class="search-hit" onclick={() => jumpToSetting(hit.tab)}>
+                  <span class="hit-label">{hit.label}</span>
+                  <span class="hit-tab">{hit.section}</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {:else}
+      {#key tab}
+      <div class="tab-pane pane-enter">
       {#if tab === "general"}
         <div class="group">
           {@render switchRow("Reopen the last vault when Holocron starts", s.reopenLastVault, toggle("reopenLastVault"))}
@@ -719,6 +816,7 @@
           {/snippet}
           {@render row("Images in dark themes", darkImages, "Dimmed tones images down; Invert light ones flips mostly-white screenshots and diagrams so they don’t glare. Hover an image to see it as it is.")}
           {@render switchRow("Show line numbers in code blocks (a block can also ask with “linenos”)", s.codeLineNumbers, toggle("codeLineNumbers"))}
+          {@render switchRow("Typewriter scrolling", s.typewriterMode, toggle("typewriterMode"), "Keeps the active line centred vertically in the editor as you write. Also View › Typewriter Scrolling.")}
           {@render switchRow("Show the headings you’re in above the note while scrolling", s.showHeadingTrail, toggle("showHeadingTrail"))}
           {@render switchRow("Show backlinks at the end of each note", s.backlinksInNote, toggle("backlinksInNote"), "Linked and unlinked mentions appear below the note’s text, like the inspector’s Links tab. Also View › Show Backlinks in Note.")}
           {@render switchRow("Use the page’s title when you paste a link", s.fetchLinkTitles, toggle("fetchLinkTitles"), "Pasting a lone link on its own makes it [Page title](link). Holocron fetches the page to read its title; the link stays as it is if that fails.")}
@@ -828,6 +926,9 @@
           {@render switchRow("Open today’s note when Holocron starts", s.openDailyNoteOnLaunch, toggle("openDailyNoteOnLaunch"))}
         </div>
       {/if}
+      </div>
+      {/key}
+      {/if}
     </div>
   </div>
   {#if fonts.length}
@@ -848,14 +949,97 @@
     flex: none;
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 12px;
     height: 48px;
     padding: 0 10px 0 20px;
     border-bottom: 1px solid var(--ui-border);
   }
   h2 {
     margin: 0;
-    font-size: 15px;
+    font-family: var(--ui-display-font, var(--ui-font));
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .header-search {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 220px;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--ui-border);
+    border-radius: 7px;
+    background: var(--ui-editor);
+    color: var(--ui-text-3);
+    transition: border-color 0.12s, box-shadow 0.12s;
+  }
+  .header-search:focus-within {
+    border-color: var(--ui-accent);
+    box-shadow: 0 0 0 3px rgba(var(--ui-accent-rgb), 0.16);
+  }
+  .header-search input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ui-text);
+    font-size: 12.5px;
+    outline: none;
+  }
+  .header-search input::placeholder {
+    color: var(--ui-text-3);
+  }
+  .search-clear {
+    display: inline-flex;
+    padding: 2px;
+    border: 0;
+    background: transparent;
+    color: var(--ui-text-3);
+  }
+  .search-clear:hover {
+    color: var(--ui-text);
+  }
+  .tab-pane,
+  .search-results {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .search-empty {
+    margin: 12px 2px;
+    color: var(--ui-text-3);
+    font-size: 13px;
+  }
+  .search-hit {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    padding: 11px 14px;
+    border: 0;
+    background: transparent;
+    color: var(--ui-text);
+    text-align: left;
+    transition: background-color 0.1s;
+  }
+  .search-hit + .search-hit {
+    border-top: 1px solid var(--ui-border);
+  }
+  .search-hit:hover {
+    background: var(--ui-chip);
+  }
+  .hit-label {
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .hit-tab {
+    padding: 2px 8px;
+    border-radius: 10px;
+    background: rgba(var(--ui-accent-rgb), 0.14);
+    color: var(--ui-accent-text);
+    font-size: 11px;
     font-weight: 600;
   }
   .body {

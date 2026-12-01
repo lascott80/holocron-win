@@ -33,9 +33,12 @@
     left: 3px;
     width: 12px;
     height: 12px;
-    border-radius: 50%;
+    border-radius: 6px;
     background: var(--ui-text-2);
-    transition: transform 0.15s cubic-bezier(0.3, 0.7, 0.4, 1), background 0.15s;
+    transition: transform 0.15s cubic-bezier(0.3, 0.7, 0.4, 1), width 0.12s ease, background 0.15s;
+  }
+  .switch:active .thumb {
+    width: 15px;
   }
   .switch.on {
     border-color: var(--ui-fill);
@@ -47,5 +50,8 @@
   .switch.on .thumb {
     background: #fff;
     transform: translateX(20px);
+  }
+  .switch.on:active .thumb {
+    transform: translateX(17px);
   }
 </style>

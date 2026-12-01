@@ -2,7 +2,7 @@
      folder or #tag, "Create note", and commands (">" lists commands only). -->
 <script lang="ts">
   import { untrack, tick } from "svelte";
-  import { Check, ChevronsRight, FileText, Plus, Search } from "@lucide/svelte";
+  import { Check, ChevronsRight, FileText, PanelRight, Plus, Search } from "@lucide/svelte";
   import { fuzzyMatch, type QuickOpenHit } from "@core/quickOpen";
   import { dirname, stem, withoutExtension } from "@core/paths";
   import { app } from "../../lib/app.svelte";
@@ -10,6 +10,28 @@
   import { call, run } from "../../lib/host";
   import Modal from "./Modal.svelte";
   import Highlighted from "./Highlighted.svelte";
+  import CanvasMarkdown from "../detail/CanvasMarkdown.svelte";
+
+  const PREVIEW_KEY = "holocron:quickOpenPreview";
+  let showPreview = $state(
+    (() => {
+      try {
+        return localStorage.getItem(PREVIEW_KEY) === "1";
+      } catch {
+        return false;
+      }
+    })(),
+  );
+  function togglePreview() {
+    showPreview = !showPreview;
+    try {
+      localStorage.setItem(PREVIEW_KEY, showPreview ? "1" : "0");
+    } catch {}
+  }
+
+  let previewPath = $state<string | null>(null);
+  let previewData = $state<{ title: string; text: string } | null>(null);
+  let previewSeq = 0;
 
   type Row =
     | { kind: "note"; key: string; hit: QuickOpenHit }
@@ -145,7 +167,37 @@
     }
   }
 
+  const selectedRow = $derived(rows[selected] ?? null);
+  const selectedNotePath = $derived(selectedRow?.kind === "note" ? selectedRow.hit.path : null);
+
+  $effect(() => {
+    if (!showPreview || !selectedNotePath) {
+      previewPath = null;
+      previewData = null;
+      return;
+    }
+    const target = selectedNotePath;
+    const seq = ++previewSeq;
+    const timer = setTimeout(() => {
+      void call<{ title: string; text: string } | null>("notePreview", target, 28)
+        .then((result) => {
+          if (seq !== previewSeq) return;
+          previewPath = target;
+          previewData = result ?? null;
+        })
+        .catch(() => {
+          if (seq === previewSeq) previewData = null;
+        });
+    }, 60);
+    return () => clearTimeout(timer);
+  });
+
   function onKeydown(event: KeyboardEvent) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") {
+      event.preventDefault();
+      togglePreview();
+      return;
+    }
     switch (event.key) {
       case "ArrowDown":
         move(1);
@@ -237,7 +289,7 @@
   </div>
 {/snippet}
 
-<Modal width={600} placement="top" closeOnBackdrop label={pick ? pick.title : "Quick Open"} panelClass="quick-open" onclose={close}>
+<Modal width={showPreview ? 880 : 600} placement="top" closeOnBackdrop label={pick ? pick.title : "Quick Open"} panelClass="quick-open" onclose={close}>
   <div class="search">
     <Search size={18} />
     {#if commandMode}
@@ -259,24 +311,61 @@
       oninput={onInput}
       onkeydown={onKeydown}
     />
+    <button
+      class="icon-button preview-toggle"
+      class:active={showPreview}
+      title="Toggle live preview (Ctrl+P)"
+      aria-label="Toggle live preview"
+      aria-pressed={showPreview}
+      onpointerdown={(event) => event.preventDefault()}
+      onclick={togglePreview}
+    >
+      <PanelRight size={15} />
+    </button>
     <span class="keycap">esc</span>
   </div>
 
-  <div class="results" id="qo-list" role="listbox" aria-label="Results" bind:this={list}>
-    {#if sections.notes.length > 0}
-      <div class="section-label label">{trimmed === "" ? "Recent" : "Notes"}</div>
-      {#each sections.notes as row, index (row.key)}
-        {@render rowView(row, index)}
-      {/each}
-    {/if}
-    {#if sections.commands.length > 0}
-      <div class="section-label label">Commands</div>
-      {#each sections.commands as row, offset (row.key)}
-        {@render rowView(row, sections.notes.length + offset)}
-      {/each}
-    {/if}
-    {#if rows.length === 0 && loaded}
-      <div class="empty">{tagMode ? "No notes with that tag" : "No matches"}</div>
+  <div class="body-split" class:with-preview={showPreview}>
+    <div class="results" id="qo-list" role="listbox" aria-label="Results" bind:this={list}>
+      {#if sections.notes.length > 0}
+        <div class="section-label label">{trimmed === "" ? "Recent" : "Notes"}</div>
+        {#each sections.notes as row, index (row.key)}
+          {@render rowView(row, index)}
+        {/each}
+      {/if}
+      {#if sections.commands.length > 0}
+        <div class="section-label label">Commands</div>
+        {#each sections.commands as row, offset (row.key)}
+          {@render rowView(row, sections.notes.length + offset)}
+        {/each}
+      {/if}
+      {#if rows.length === 0 && loaded}
+        <div class="empty">{tagMode ? "No notes with that tag" : "No matches"}</div>
+      {/if}
+    </div>
+
+    {#if showPreview}
+      <aside class="preview-pane" aria-label="Note preview">
+        {#if selectedNotePath && previewPath === selectedNotePath && previewData}
+          <div class="preview-head">
+            <span class="preview-title">{previewData.title}</span>
+            {#if dirname(selectedNotePath)}
+              <span class="preview-folder">{dirname(selectedNotePath).split("/").join(" / ")}</span>
+            {/if}
+          </div>
+          <div class="preview-body">
+            {#if previewData.text.trim()}
+              <CanvasMarkdown markdown={previewData.text} />
+            {:else}
+              <p class="preview-empty">Empty note</p>
+            {/if}
+          </div>
+        {:else if selectedNotePath}
+          <div class="preview-empty">Loading preview…</div>
+        {:else}
+          <div class="preview-empty">Highlight a note to preview it</div>
+        {/if}
+      </aside>
     {/if}
   </div>
 
@@ -285,11 +374,12 @@
     {#if pick}
       <span><span class="keycap">↵</span> choose</span>
       <span class="spacer"></span>
-      <span>#tag</span>
+      <span><span class="keycap">Ctrl+P</span> preview</span>
     {:else}
       <span><span class="keycap">↵</span> open</span>
       <span><span class="keycap">Ctrl+↵</span> new tab</span>
       <span><span class="keycap">Shift+↵</span> create</span>
+      <span><span class="keycap">Ctrl+P</span> preview</span>
       <span class="spacer"></span>
       <span>#tag · &gt; commands</span>
     {/if}
@@ -336,11 +426,71 @@
     display: inline-flex;
     align-items: center;
   }
+  .body-split {
+    display: flex;
+    min-height: 0;
+  }
   .results {
+    flex: 1;
+    min-width: 0;
     max-height: 420px;
     overflow-y: auto;
     padding: 6px;
     overscroll-behavior: contain;
+  }
+  .body-split.with-preview .results {
+    flex: 0 0 54%;
+  }
+  .preview-pane {
+    flex: 1;
+    min-width: 0;
+    max-height: 420px;
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--ui-border);
+    background: var(--ui-editor);
+    overflow: hidden;
+  }
+  .preview-head {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 14px 8px;
+    border-bottom: 1px solid var(--ui-border);
+    background: var(--ui-panel);
+  }
+  .preview-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ui-strong);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .preview-folder {
+    font-size: 11px;
+    color: var(--ui-text-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .preview-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px 14px;
+    font-size: 12.5px;
+  }
+  .preview-empty {
+    margin: auto;
+    padding: 24px 14px;
+    text-align: center;
+    color: var(--ui-text-3);
+    font-size: 12.5px;
+  }
+  .preview-toggle {
+    flex: none;
   }
   .label {
     padding: 8px 10px 4px;

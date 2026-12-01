@@ -5,6 +5,7 @@
 import { StateField } from "@codemirror/state";
 import { focusChanged, focusTracking, isEditing, setFocused } from "./focus.js";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+import { assetSource, currentNote } from "./images.js";
 // The parsing and rewriting rules are shared with main (the Base view edits
 // properties through `setProperty`, UI-46): src/core/properties.ts.
 import { parseProperties, propertyType, removePropertyChange, serializeProperty, setPropertyChange, yamlScalar } from "@core/properties";
@@ -188,6 +189,38 @@ class PropertiesWidget extends WidgetType {
   }
   toDOM(view) {
     const root = element("div", "cm-properties");
+
+    // Optional frontmatter cover banner (`banner:` / `cover:`) and page icon (`icon:`).
+    const bannerProp = this.properties.find((p) => /^(?:banner|cover)$/i.test(p.key) && typeof p.value === "string" && p.value.trim());
+    const iconProp = this.properties.find((p) => /^icon$/i.test(p.key) && typeof p.value === "string" && p.value.trim());
+    if (bannerProp || iconProp) {
+      const hero = element("div", "cm-note-hero");
+      if (bannerProp) {
+        let raw = bannerProp.value.trim();
+        const wiki = /^!?\[\[([^\]|]+)/.exec(raw);
+        const md = /^!?\[[^\]]*\]\(([^)]+)\)/.exec(raw);
+        if (wiki) raw = wiki[1].trim();
+        else if (md) raw = md[1].trim();
+        const isRemote = /^https?:\/\//i.test(raw);
+        const src = isRemote ? raw : assetSource(wiki ? "embed" : "relative", raw, view.state.facet(currentNote));
+        if (src) {
+          const wrap = element("div", "cm-note-banner");
+          const img = document.createElement("img");
+          img.src = src;
+          img.alt = "";
+          img.draggable = false;
+          img.addEventListener("error", () => wrap.remove());
+          wrap.appendChild(img);
+          hero.appendChild(wrap);
+        }
+      }
+      if (iconProp) {
+        const badge = element("div", "cm-note-icon" + (bannerProp ? " has-banner" : ""), iconProp.value.trim());
+        hero.appendChild(badge);
+      }
+      root.appendChild(hero);
+    }
+
     const isCollapsed = collapsedViews.has(view);
     if (isCollapsed) root.classList.add("is-collapsed");
 

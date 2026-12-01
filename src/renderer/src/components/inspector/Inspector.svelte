@@ -1,6 +1,6 @@
 <!-- The right-hand panel (UI-16..UI-19): the open note's outline, its links and file info. -->
 <script lang="ts">
-  import { FolderOpen, Link2, CornerDownRight, PanelRightClose } from "@lucide/svelte";
+  import { FolderOpen, GripVertical, Link2, CornerDownRight, PanelRightClose, Search, CircleX } from "@lucide/svelte";
   import type { InspectorTab } from "@shared/settings";
   import { dirname } from "@core/paths";
   import { plainText } from "@core/noteParser";
@@ -9,6 +9,7 @@
   import { noteDetails } from "../../lib/noteDetails.svelte";
   import Segmented from "../overlays/Segmented.svelte";
   import LinkCards from "./LinkCards.svelte";
+  import LocalMiniGraph from "./LocalMiniGraph.svelte";
 
   const tabs: { value: InspectorTab; label: string }[] = [
     { value: "outline", label: "Outline" },
@@ -104,9 +105,33 @@
     }
     return count;
   }
-  const words = $derived(tab === "info" ? countWords(app.text) : 0);
-  const characters = $derived(tab === "info" ? countCodePoints(app.text) : 0);
+  let outlineFilter = $state("");
+  const filteredHeadings = $derived.by(() => {
+    const q = outlineFilter.trim().toLowerCase();
+    const list = headings.map((heading, index) => ({ heading, index, label: plainText(heading.text) }));
+    return q ? list.filter((item) => item.label.toLowerCase().includes(q)) : list;
+  });
+
+  let words = $state(0);
+  let characters = $state(0);
+  $effect(() => {
+    if (tab !== "info") return;
+    const text = app.text;
+    const timer = setTimeout(() => {
+      words = countWords(text);
+      characters = countCodePoints(text);
+    }, 150);
+    return () => clearTimeout(timer);
+  });
   const folder = $derived(path ? dirname(path) : "");
+
+  function onOutlineKeydown(event: KeyboardEvent, pos: number) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const next = Math.max(0, Math.min(filteredHeadings.length - 1, pos + (event.key === "ArrowDown" ? 1 : -1)));
+    const targetIndex = filteredHeadings[next]?.index;
+    if (targetIndex !== undefined) scroller?.querySelector<HTMLElement>(`[data-index="${targetIndex}"]`)?.focus();
+  }
 
   let scroller = $state<HTMLElement>();
   $effect(() => {
@@ -151,41 +176,59 @@
           {#if shown && headings.length === 0}
             <p class="empty">Headings in this note appear here.</p>
           {:else}
-            <ul class="outline">
-              {#each headings as heading, index (index)}
-                <li
-                  class:dragging={dragFrom !== null && index >= dragFrom && index < sectionEnd(dragFrom)}
-                  class:drop-before={dropBefore === index}
-                  class:drop-after={dropBefore === headings.length && index === headings.length - 1}
-                  ondragover={(event) => onDragOver(event, index)}
-                  ondrop={onDrop}
-                >
-                  <button
-                    draggable={!app.readingView}
-                    ondragstart={(event) => {
-                      dragFrom = index;
-                      if (event.dataTransfer) {
-                        event.dataTransfer.effectAllowed = "move";
-                        event.dataTransfer.setData("text/plain", plainText(heading.text));
-                      }
-                    }}
-                    ondragend={endDrag}
-                    class="heading"
-                    class:top-level={heading.level === minLevel}
-                    class:current={index === currentHeading}
-                    style:padding-left="{(heading.level - minLevel) * 12 + 8}px"
-                    data-index={index}
-                    title={plainText(heading.text)}
-                    onclick={() => run("scrollToLine", heading.line)}
+            {#if headings.length >= 6}
+              <div class="outline-filter">
+                <Search size={12} />
+                <input type="text" bind:value={outlineFilter} placeholder="Filter headings…" aria-label="Filter headings" spellcheck="false" />
+                {#if outlineFilter}
+                  <button class="filter-clear" aria-label="Clear filter" onclick={() => (outlineFilter = "")}><CircleX size={12} /></button>
+                {/if}
+              </div>
+            {/if}
+            {#if filteredHeadings.length === 0}
+              <p class="empty">No matching headings.</p>
+            {:else}
+              <ul class="outline">
+                {#each filteredHeadings as { heading, index, label }, pos (index)}
+                  <li
+                    class:dragging={dragFrom !== null && index >= dragFrom && index < sectionEnd(dragFrom)}
+                    class:drop-before={dropBefore === index}
+                    class:drop-after={dropBefore === headings.length && index === headings.length - 1}
+                    ondragover={(event) => onDragOver(event, index)}
+                    ondrop={onDrop}
                   >
-                    {plainText(heading.text)}
-                  </button>
-                </li>
-              {/each}
-            </ul>
+                    <button
+                      draggable={!app.readingView && !outlineFilter.trim()}
+                      ondragstart={(event) => {
+                        dragFrom = index;
+                        if (event.dataTransfer) {
+                          event.dataTransfer.effectAllowed = "move";
+                          event.dataTransfer.setData("text/plain", label);
+                        }
+                      }}
+                      ondragend={endDrag}
+                      class="heading"
+                      class:top-level={heading.level === minLevel}
+                      class:current={index === currentHeading}
+                      style:padding-left="{(heading.level - minLevel) * 12 + 8}px"
+                      data-index={index}
+                      title={label}
+                      onclick={() => run("scrollToLine", heading.line)}
+                      onkeydown={(event) => onOutlineKeydown(event, pos)}
+                    >
+                      <span class="heading-label">{label}</span>
+                      {#if !app.readingView && !outlineFilter.trim()}
+                        <span class="drag-grip" aria-hidden="true"><GripVertical size={12} /></span>
+                      {/if}
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
           {/if}
         {:else if tab === "links"}
           {#if shown}
+            <LocalMiniGraph {path} details={shown} />
             <LinkCards {path} details={shown} />
 
             {#if shown.outgoing.length > 0}
@@ -225,7 +268,20 @@
               {@render sectionHeader("Properties", properties.length)}
               <div class="info">
                 {#each properties as property, index (index)}
-                  {@render infoRow(property.key, property.values.length ? property.values.map(plainText).join(", ") : "—")}
+                  <div class="info-row prop-row">
+                    <span class="info-label" title={property.key}>{property.key}</span>
+                    <span class="info-value prop-values">
+                      {#if property.values.length > 1}
+                        {#each property.values as val, vi (vi)}
+                          <span class="prop-chip">{plainText(val)}</span>
+                        {/each}
+                      {:else if property.values.length === 1}
+                        {plainText(property.values[0]!)}
+                      {:else}
+                        —
+                      {/if}
+                    </span>
+                  </div>
                 {/each}
               </div>
             </section>
@@ -303,6 +359,73 @@
   }
 
   /* Outline */
+  .outline-filter {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 6px 0 8px;
+    border-radius: 6px;
+    background: var(--ui-chip);
+    color: var(--ui-text-3);
+  }
+  .outline-filter input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ui-text);
+    font-size: 12px;
+    outline: none;
+  }
+  .outline-filter input::placeholder {
+    color: var(--ui-text-3);
+  }
+  .filter-clear {
+    display: inline-flex;
+    padding: 2px;
+    border: 0;
+    background: transparent;
+    color: var(--ui-text-3);
+  }
+  .filter-clear:hover {
+    color: var(--ui-text);
+  }
+  .heading {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .heading-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .drag-grip {
+    flex: none;
+    display: inline-flex;
+    color: var(--ui-faint);
+    opacity: 0;
+    cursor: grab;
+    transition: opacity 0.1s;
+  }
+  .heading:hover .drag-grip {
+    opacity: 0.85;
+  }
+  .prop-values {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  .prop-chip {
+    padding: 0 6px;
+    border-radius: 9px;
+    background: var(--ui-chip);
+    color: var(--ui-text);
+    font-size: 11px;
+  }
   /* Dragging a heading: its section dims, a line shows where it will land. */
   .outline li {
     position: relative;

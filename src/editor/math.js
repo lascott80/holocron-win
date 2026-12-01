@@ -324,19 +324,30 @@ const mathClicks = EditorView.domEventHandlers({
 });
 
 const mathTheme = EditorView.baseTheme({
-  ".cm-math": { cursor: "pointer" },
+  ".cm-math": { cursor: "pointer", borderRadius: "5px", transition: "background-color 0.12s ease" },
+  "&:not(.cm-mode-reading) .cm-math:hover": { backgroundColor: "rgba(var(--hc-accent-rgb, 90, 180, 255), 0.08)" },
   ".cm-mode-reading .cm-math": { cursor: "default" },
   ".cm-math-display": {
     display: "block",
     textAlign: "center",
-    padding: "4px 0",
+    padding: "4px 8px",
     overflowX: "auto",
     overflowY: "hidden",
   },
   ".cm-math-display .katex-display": { margin: "0.5em 0" },
+  ".cm-math-inline": { padding: "0 2px" },
   ".cm-math-inline .katex": { fontSize: "1.1em" },
-  ".cm-math-loading, .cm-math-error": { color: "var(--hc-muted)", fontFamily: MONO_FONT, fontSize: "0.9em" },
-  ".cm-math-display.cm-math-loading, .cm-math-display.cm-math-error": { whiteSpace: "pre-wrap" },
+  ".cm-math-loading": { color: "var(--hc-muted)", fontFamily: MONO_FONT, fontSize: "0.9em" },
+  ".cm-math-error": {
+    color: "var(--hc-danger, #FF6B70)",
+    backgroundColor: "color-mix(in srgb, var(--hc-danger, #FF6B70) 10%, transparent)",
+    border: "1px solid color-mix(in srgb, var(--hc-danger, #FF6B70) 32%, transparent)",
+    borderRadius: "5px",
+    padding: "1px 6px",
+    fontFamily: MONO_FONT,
+    fontSize: "0.88em",
+  },
+  ".cm-math-display.cm-math-loading, .cm-math-display.cm-math-error": { whiteSpace: "pre-wrap", padding: "6px 10px" },
 });
 
 export const math = [focusTracking, displayMathField, inlineMath, mathClicks, mathTheme];

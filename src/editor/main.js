@@ -201,9 +201,52 @@ function selectionStats(state) {
   return { selectedWords: words, selectedCharacters: characters };
 }
 
+/** Active markdown format ids at the main cursor (for FormattingBar active states). */
+function activeFormats(state) {
+  const out = [];
+  const head = state.selection.main.head;
+  const line = state.doc.lineAt(head);
+  const text = line.text;
+  if (/^\s{0,3}#{1,6}\s/.test(text)) out.push("heading");
+  if (/^\s*[-*+]\s+\[[^\]]\]/.test(text)) out.push("task");
+  else if (/^\s*[-*+]\s+/.test(text)) out.push("bulletList");
+  else if (/^\s*\d+[.)]\s+/.test(text)) out.push("numberedList");
+  if (/^\s*>/.test(text)) out.push("quote");
+
+  const tree = syntaxTree(state);
+  const seen = new Set(out);
+  for (let node = tree.resolveInner(head, -1); node; node = node.parent) {
+    const name = node.name;
+    if (name === "StrongEmphasis") seen.add("bold");
+    else if (name === "Emphasis") seen.add("italic");
+    else if (name === "Strikethrough") seen.add("strikethrough");
+    else if (name === "Highlight") seen.add("highlight");
+    else if (name === "InlineCode") seen.add("code");
+    else if (name === "Link" || name === "WikiLink") seen.add("link");
+    else if (name === "FencedCode" || name === "CodeBlock") seen.add("codeBlock");
+  }
+  return [...seen];
+}
+
 // Editor states per note, so switching back keeps undo history and cursor.
 const MAX_SAVED_STATES = 30;
 const noFocusMode = [];
+const noTypewriterMode = [];
+const typewriterModeExt = [
+  EditorView.editorAttributes.of({ class: "cm-typewriter-mode" }),
+  EditorView.updateListener.of((update) => {
+    if (!update.selectionSet && !update.docChanged) return;
+    if (update.state.readOnly || !update.view.hasFocus) return;
+    // Only centre on typing or keyboard navigation, not mouse clicks scrolling away.
+    const isPointer = update.transactions.some((tr) => tr.isUserEvent("select.pointer"));
+    if (isPointer) return;
+    const head = update.state.selection.main.head;
+    requestAnimationFrame(() => {
+      if (!update.view.dom.isConnected) return;
+      update.view.dispatch({ effects: EditorView.scrollIntoView(head, { y: "center" }) });
+    });
+  }),
+];
 
 /**
  * Creates an editor in `parent` and returns its API (what Swift / the app
@@ -232,7 +275,14 @@ function createEditor(parent, pane = "main") {
     if (update.docChanged || update.selectionSet) {
       const head = update.state.selection.main.head;
       const line = update.state.doc.lineAt(head);
-      send({ type: "selection", id: currentId, line: line.number, column: head - line.from + 1, ...selectionStats(update.state) });
+      send({
+        type: "selection",
+        id: currentId,
+        line: line.number,
+        column: head - line.from + 1,
+        ...selectionStats(update.state),
+        formats: activeFormats(update.state),
+      });
     }
   });
 
@@ -287,6 +337,8 @@ function createEditor(parent, pane = "main") {
   let currentMode = "live";
   const focusing = new Compartment();
   let focusModeOn = false;
+  const typewriter = new Compartment();
+  let typewriterOn = false;
 
   // ---------- Commands (what Swift / the app runs by name) ----------
 
@@ -342,6 +394,8 @@ function createEditor(parent, pane = "main") {
     }
     const wantFocus = focusModeOn ? focusMode : noFocusMode;
     if (focusing.get(view.state) !== wantFocus) effects.push(focusing.reconfigure(wantFocus));
+    const wantTypewriter = typewriterOn && currentMode !== "reading" ? typewriterModeExt : noTypewriterMode;
+    if (typewriter.get(view.state) !== wantTypewriter) effects.push(typewriter.reconfigure(wantTypewriter));
     if (hotkeys.get(view.state) !== currentHotkeys) effects.push(hotkeys.reconfigure(currentHotkeys));
     if (effects.length) view.dispatch({ effects });
   }
@@ -368,6 +422,7 @@ function createEditor(parent, pane = "main") {
     EditorView.lineWrapping,
     modes.of(modeExtensions[mode]),
     focusing.of(focusModeOn ? focusMode : noFocusMode),
+    typewriter.of(typewriterOn && mode !== "reading" ? typewriterModeExt : noTypewriterMode),
     hotkeys.of(currentHotkeys),
     keymap.of([
       ...closeBracketsKeymap,
@@ -529,6 +584,17 @@ function createEditor(parent, pane = "main") {
       focusModeOn = next;
       syncMode();
       if (focusModeOn) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: "center" }) });
+    },
+
+    /** Keeps the active line vertically centred as you type. */
+    setTypewriterMode(on) {
+      const next = Boolean(on);
+      if (next === typewriterOn) return;
+      typewriterOn = next;
+      syncMode();
+      if (typewriterOn && currentMode !== "reading") {
+        view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: "center" }) });
+      }
     },
 
     /** "line": an active line shows all its markdown; "span": only the element under the cursor. */

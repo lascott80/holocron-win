@@ -21,6 +21,7 @@ export interface EditorApi {
   focus(): void;
   setMode(mode: "live" | "source" | "reading"): void;
   setFocusMode(on: boolean): void;
+  setTypewriterMode?(on: boolean): void;
   setRevealMode(mode: "line" | "span"): void;
   /** The editor's shortcuts in CodeMirror spelling, from the effective hotkey map (HK-01). */
   setHotkeys(entries: { key: string; command: string }[]): void;

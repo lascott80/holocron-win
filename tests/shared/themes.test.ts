@@ -29,8 +29,8 @@ const HEX = /^#[0-9A-F]{6}$/;
 
 describe("themes", () => {
   it("ships the agreed themes with unique ids, dark ones first", () => {
-    expect(darkThemeIds).toEqual(["holocron-dark", "dark-plus", "one-dark", "dracula", "nord", "github-dark", "solarized-dark"]);
-    expect(lightThemeIds).toEqual(["holocron-light", "light-plus", "github-light", "solarized-light"]);
+    expect(darkThemeIds).toEqual(["holocron-dark", "dark-plus", "one-dark", "dracula", "nord", "github-dark", "solarized-dark", "catppuccin-mocha", "tokyo-night"]);
+    expect(lightThemeIds).toEqual(["holocron-light", "warm-paper", "rose-pine-dawn", "light-plus", "github-light", "solarized-light"]);
     expect(new Set(themes.map((t) => t.id)).size).toBe(themes.length);
   });
 

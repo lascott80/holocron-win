@@ -116,7 +116,7 @@
       <!-- The primary pane's content is made once, here, and moved into whichever leaf of the
            pane tree is the primary pane (PaneTree adopts it), so the editor is never re-created
            when the tree changes. It stays mounted, hidden, when a canvas, a base or stacked tabs show instead. -->
-      <div class="main-content" bind:this={mainContent}>
+      <div class="main-content" class:primary-focused={layoutRoot.kind === "split" && app.pane === "main"} bind:this={mainContent}>
         <EditorHost visible={Boolean(vault) && hasNote && !stacked} />
         {#if vault && stacked}
           {#await import("./components/detail/StackedTabs.svelte") then { default: StackedTabs }}<StackedTabs />{/await}
@@ -230,6 +230,9 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+  }
+  :global(.main-slot > .main-content.primary-focused) {
+    box-shadow: inset 0 2px 0 rgba(var(--ui-accent-rgb), 0.55);
   }
   .resize-handle {
     flex: none;

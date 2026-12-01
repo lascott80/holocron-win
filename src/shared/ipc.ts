@@ -361,7 +361,7 @@ export type EditorPane = string;
 export type EditorMessage = { pane?: EditorPane } & (
   | { type: "ready" }
   | { type: "change"; id: string; text: string }
-  | { type: "selection"; id: string; line: number; column: number; selectedWords?: number; selectedCharacters?: number }
+  | { type: "selection"; id: string; line: number; column: number; selectedWords?: number; selectedCharacters?: number; formats?: string[] }
   | { type: "openLink"; target: string; newTab: boolean }
   | { type: "openURL"; url: string }
   | { type: "openTag"; tag: string }

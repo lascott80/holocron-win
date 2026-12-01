@@ -204,6 +204,10 @@ function expandDiagram(view, svg, code, theme) {
   });
 }
 
+const EDIT_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+const COPY_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+const CHECK_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+
 class MermaidWidget extends WidgetType {
   constructor(block, theme) {
     super();
@@ -226,23 +230,46 @@ class MermaidWidget extends WidgetType {
         wrapper.expand = () => expandDiagram(view, svg, this.code, this.theme);
         const toolbar = document.createElement("div");
         toolbar.className = "cm-mermaid-toolbar";
-        const expand = document.createElement("button");
-        expand.type = "button";
-        expand.className = "cm-mermaid-expand";
-        expand.innerHTML = ICONS.expand;
-        expand.title = "Expand diagram";
-        expand.setAttribute("aria-label", "Expand diagram");
-        // Keep the editor from seeing the press (it would start editing the code).
-        expand.addEventListener("mousedown", (event) => {
-          event.preventDefault();
-          event.stopPropagation();
+
+        const makeBtn = (cls, icon, label, onClick) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = cls;
+          btn.innerHTML = icon;
+          btn.title = label;
+          btn.setAttribute("aria-label", label);
+          btn.addEventListener("mousedown", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          });
+          btn.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onClick(btn);
+          });
+          return btn;
+        };
+
+        const editBtn = makeBtn("cm-mermaid-edit", EDIT_ICON, "Edit diagram code", () => {
+          if (view.state.readOnly || !view.state.facet(EditorView.editable)) return;
+          view.focus();
+          view.dispatch({ selection: { anchor: this.codeFrom }, effects: setFocused.of(true), scrollIntoView: true });
         });
-        expand.addEventListener("click", (event) => {
-          event.preventDefault();
-          event.stopPropagation();
+        let copyTimer = null;
+        const copyBtn = makeBtn("cm-mermaid-copy", COPY_ICON, "Copy diagram SVG", (btn) => {
+          void navigator.clipboard?.writeText(svg).catch(() => {});
+          btn.classList.add("is-copied");
+          btn.innerHTML = CHECK_ICON;
+          if (copyTimer) clearTimeout(copyTimer);
+          copyTimer = setTimeout(() => {
+            btn.classList.remove("is-copied");
+            btn.innerHTML = COPY_ICON;
+          }, 1400);
+        });
+        const expandBtn = makeBtn("cm-mermaid-expand", ICONS.expand, "Expand diagram", () => {
           wrapper.expand?.();
         });
-        toolbar.appendChild(expand);
+        toolbar.append(editBtn, copyBtn, expandBtn);
         wrapper.appendChild(toolbar);
       } else {
         const message = document.createElement("div");
@@ -360,10 +387,12 @@ const mermaidTheme = EditorView.baseTheme({
     top: "6px",
     right: "6px",
     display: "flex",
+    gap: "4px",
     opacity: "0",
     transition: "opacity 120ms",
     pointerEvents: "none",
   },
+  ".cm-mode-reading .cm-mermaid-edit": { display: "none" },
   ".cm-mermaid:hover .cm-mermaid-toolbar, .cm-mermaid-toolbar:focus-within": { opacity: "1", pointerEvents: "auto" },
   ".cm-mermaid-toolbar button": {
     display: "inline-flex",
@@ -378,13 +407,19 @@ const mermaidTheme = EditorView.baseTheme({
     color: "var(--hc-muted)",
     cursor: "pointer",
     boxShadow: "0 1px 3px rgba(0, 0, 0, 0.12)",
+    transition: "color 0.12s, background-color 0.12s, border-color 0.12s",
   },
   ".cm-mermaid-toolbar button:hover": { color: "var(--hc-text)", background: "var(--hc-chip)" },
+  ".cm-mermaid-toolbar button.is-copied": { color: "var(--hc-synced, #3DD68C)", borderColor: "var(--hc-synced, #3DD68C)" },
   ".cm-mermaid-toolbar button:focus-visible": { outline: "2px solid var(--hc-accent)", outlineOffset: "1px" },
   ".cm-mermaid-toolbar svg": { width: "16px", height: "16px", maxWidth: "none" },
   ".cm-mermaid-loading": { color: "var(--hc-muted)", fontFamily: UI_FONT, fontSize: "13px" },
   ".cm-mermaid-error": {
-    color: "var(--hc-muted)",
+    color: "var(--hc-danger, #FF6B70)",
+    backgroundColor: "color-mix(in srgb, var(--hc-danger, #FF6B70) 10%, transparent)",
+    border: "1px solid color-mix(in srgb, var(--hc-danger, #FF6B70) 32%, transparent)",
+    borderRadius: "6px",
+    padding: "8px 12px",
     fontFamily: UI_FONT,
     fontSize: "13px",
     whiteSpace: "pre-wrap",

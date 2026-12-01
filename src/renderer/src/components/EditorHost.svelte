@@ -40,6 +40,11 @@
   });
 
   $effect(() => {
+    const on = app.settings.typewriterMode;
+    if (app.editorReady) editorFor("main")?.setTypewriterMode?.(on);
+  });
+
+  $effect(() => {
     const mode = app.settings.revealMarkup;
     if (app.editorReady) editorFor("main")?.setRevealMode(mode);
   });

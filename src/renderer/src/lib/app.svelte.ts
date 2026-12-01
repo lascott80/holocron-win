@@ -67,6 +67,8 @@ class AppStore {
   graphDepth = $state(1);
   /** Cursor and selection in the editor (status bar). */
   cursor = $state({ line: 1, column: 1, selectedWords: 0, selectedCharacters: 0 });
+  /** Active markdown formats at the cursor (formatting bar highlights). */
+  activeFormats = $state<string[]>([]);
   /** The editor's current text for the shown note (word counts). */
   text = $state("");
   /** What the canvas viewer shows, for the status bar (UI-45); null when no canvas is open or it couldn't be read. */
@@ -230,6 +232,7 @@ class AppStore {
         selectedWords: message.selectedWords ?? 0,
         selectedCharacters: message.selectedCharacters ?? 0,
       };
+      if (message.formats) this.activeFormats = message.formats;
     } else if (message.type === "ready") this.editorReady = true;
   }
 

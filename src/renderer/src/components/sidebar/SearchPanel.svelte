@@ -1,13 +1,55 @@
 <!-- The sidebar's Search mode (§9.2, UI-20…UI-23): full-text search across the
      vault, results grouped per note with highlighted snippets. -->
 <script lang="ts">
-  import { ArrowUpDown, ChevronRight, CircleX, Replace, ReplaceAll, Search } from "@lucide/svelte";
+  import { ArrowUpDown, ChevronRight, CircleX, Clock, Replace, ReplaceAll, Search } from "@lucide/svelte";
   import { untrack } from "svelte";
   import { MAX_LINES_PER_NOTE, plainSnippet, type LineMatch, type SearchHit, type SearchOutcome } from "@core/vaultSearch";
   import { app } from "../../lib/app.svelte";
   import { call, run } from "../../lib/host";
   import { menu } from "../../lib/menu.svelte";
   import { SEARCH_SORTS, searchState as s, type NoteTimes } from "./searchState.svelte";
+
+  const RECENT_KEY = "holocron:recentSearches";
+  const FILTER_CHIPS: { label: string; insert: string; title: string }[] = [
+    { label: "tag:", insert: "tag:", title: "Filter by tag" },
+    { label: "path:", insert: "path:", title: "Filter by folder path" },
+    { label: "[prop:]", insert: "[status:]", title: "Filter by frontmatter property" },
+    { label: "task:", insert: "task-todo:", title: "Search open tasks" },
+  ];
+
+  function loadRecent(): string[] {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string").slice(0, 6) : [];
+    } catch {
+      return [];
+    }
+  }
+  let recentSearches = $state<string[]>(loadRecent());
+
+  function rememberSearch(query: string) {
+    const clean = query.trim();
+    if (clean.length < 2) return;
+    const next = [clean, ...recentSearches.filter((q) => q !== clean)].slice(0, 6);
+    recentSearches = next;
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    } catch {}
+  }
+
+  function clearRecent() {
+    recentSearches = [];
+    try {
+      localStorage.removeItem(RECENT_KEY);
+    } catch {}
+  }
+
+  function insertFilter(token: string) {
+    const existing = app.searchText;
+    const sep = existing && !existing.endsWith(" ") ? " " : "";
+    app.searchText = existing + sep + token;
+    field?.focus();
+  }
 
   const help: [string, string][] = [
     ["kyber crystal", "notes with both words"],
@@ -90,6 +132,7 @@
       const result = await call<SearchOutcome | undefined>("search", query, s.matchCase, s.useRegex);
       if (id !== request) return;
       s.outcome = result ?? { hits: [], totalMatches: 0, truncated: false };
+      if (s.outcome.hits.length > 0) rememberSearch(query);
     } catch (error) {
       if (id !== request) return;
       s.outcome = { hits: [], totalMatches: 0, truncated: false, error: error instanceof Error ? error.message : String(error) };
@@ -261,6 +304,11 @@
       <ArrowUpDown size={14} strokeWidth={2} />
     </button>
   </div>
+  <div class="filter-chips" role="group" aria-label="Quick search filters">
+    {#each FILTER_CHIPS as chip (chip.label)}
+      <button class="filter-chip" title={chip.title} onclick={() => insertFilter(chip.insert)}>{chip.label}</button>
+    {/each}
+  </div>
 
   {#if s.replaceOpen}
     <div class="replace">
@@ -304,6 +352,29 @@
   {/if}
 
   {#if isEmpty}
+    {#if recentSearches.length > 0}
+      <div class="recent-searches">
+        <div class="recent-head">
+          <span class="section-label">Recent</span>
+          <button class="link" onclick={clearRecent}>Clear</button>
+        </div>
+        <div class="recent-list">
+          {#each recentSearches as item (item)}
+            <button
+              class="recent-pill"
+              title="Search “{item}”"
+              onclick={() => {
+                app.searchText = item;
+                field?.focus();
+              }}
+            >
+              <Clock size={11} />
+              <span>{item}</span>
+            </button>
+          {/each}
+        </div>
+      </div>
+    {/if}
     <dl class="help">
       {#each help.slice(0, 3) as [example, meaning] (example)}
         <dt>{example}</dt>
@@ -364,7 +435,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 36px;
+    height: 32px;
     margin: 0 10px 6px;
     padding: 0 4px 0 9px;
     border: 1px solid transparent;
@@ -374,6 +445,67 @@
     transition:
       border-color 0.12s,
       box-shadow 0.12s;
+  }
+  .filter-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 0 10px 6px;
+  }
+  .filter-chip {
+    height: 20px;
+    padding: 0 7px;
+    border: 1px solid var(--ui-border);
+    border-radius: 10px;
+    background: transparent;
+    color: var(--ui-text-3);
+    font-family: var(--hc-mono, ui-monospace, Consolas, monospace);
+    font-size: 10.5px;
+    transition: background-color 0.1s, color 0.1s, border-color 0.1s;
+  }
+  .filter-chip:hover {
+    background: var(--ui-chip);
+    border-color: var(--ui-strong-border);
+    color: var(--ui-text);
+  }
+  .recent-searches {
+    padding: 4px 12px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .recent-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .recent-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .recent-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    height: 23px;
+    padding: 0 8px;
+    border: 1px solid var(--ui-border);
+    border-radius: 12px;
+    background: var(--ui-chip);
+    color: var(--ui-text-2);
+    font-size: 11.5px;
+    transition: background-color 0.1s, color 0.1s, border-color 0.1s;
+  }
+  .recent-pill:hover {
+    border-color: var(--ui-strong-border);
+    color: var(--ui-text);
+  }
+  .recent-pill span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .field.focused {
     border-color: rgba(var(--ui-accent-rgb), 0.6);

@@ -67,6 +67,10 @@ export interface Settings {
   readableLineLength: boolean;
   /** Linked and unlinked mentions under each note's text (UI-44). */
   backlinksInNote: boolean;
+  /** Keep the cursor's line vertically centred while writing. */
+  typewriterMode: boolean;
+  /** Optional word count goal for the status bar (0 = off). */
+  wordGoal: number;
   attachmentFolder: string;
   attachmentLayout: AttachmentLayout;
   templatesFolder: string;
@@ -141,6 +145,8 @@ export const defaultSettings: Settings = {
   fetchLinkTitles: true,
   readableLineLength: true,
   backlinksInNote: false,
+  typewriterMode: false,
+  wordGoal: 0,
   attachmentFolder: "Attachments",
   attachmentLayout: "perNote",
   templatesFolder: "Templates",
@@ -191,6 +197,7 @@ export function sanitizeSettings(raw: Partial<Record<keyof Settings, unknown>>):
   const clamp = (n: number, [lo, hi]: readonly [number, number]) => Math.min(hi, Math.max(lo, Math.round(n)));
   result.editorFontSize = clamp(result.editorFontSize, FONT_SIZE_RANGE);
   result.editorLineWidth = clamp(result.editorLineWidth, LINE_WIDTH_RANGE);
+  result.wordGoal = Number.isFinite(result.wordGoal) ? Math.min(100000, Math.max(0, Math.round(result.wordGoal))) : 0;
   result.editorLineHeight = Number.isFinite(result.editorLineHeight)
     ? Math.round(Math.min(LINE_HEIGHT_RANGE[1], Math.max(LINE_HEIGHT_RANGE[0], result.editorLineHeight)) * 20) / 20
     : defaultSettings.editorLineHeight;

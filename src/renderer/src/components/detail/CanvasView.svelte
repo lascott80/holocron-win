@@ -6,7 +6,7 @@
      scroll to zoom about the pointer, Fit shows everything, Esc clears the
      selection. Reloads when the file changes on disk. -->
 <script lang="ts">
-  import { ExternalLink, FileText, Image as ImageIcon, LayoutDashboard, Maximize } from "@lucide/svelte";
+  import { ExternalLink, FileText, Image as ImageIcon, LayoutDashboard, Maximize, Minus, Plus } from "@lucide/svelte";
   import type { CanvasTabView } from "@shared/ipc";
   import { canvasBounds, canvasCounts, colorOf, edgeGeometry, parseCanvas, type CanvasData, type CanvasEdge, type CanvasNode, type EdgeGeometry } from "@core/canvas";
   import { basename, extname, isImage, isNote } from "@core/paths";
@@ -22,6 +22,8 @@
   const FIT_MARGIN = 40;
   /** How much of a file card's note is shown. */
   const PREVIEW_LINES = 40;
+  const MINI_W = 168;
+  const MINI_H = 108;
 
   let data = $state<CanvasData | null>(null);
   let error = $state<string | null>(null);
@@ -30,9 +32,68 @@
   let selected = $state<string | null>(null);
   let stage = $state<HTMLDivElement>();
   let size = $state({ width: 0, height: 0 });
+  let hintFaded = $state(false);
   /** The canvas path fitted last; a new file is fitted once it has loaded and the stage has a size. */
   let fitted: string | null = null;
   let pendingFit = false;
+
+  $effect(() => {
+    const timer = setTimeout(() => (hintFaded = true), 4500);
+    return () => clearTimeout(timer);
+  });
+
+  function zoomBy(factor: number) {
+    const cur = pendingView ?? view;
+    const k = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, cur.k * factor));
+    const cx = size.width / 2;
+    const cy = size.height / 2;
+    hintFaded = true;
+    scheduleView({ k, x: cx - ((cx - cur.x) * k) / cur.k, y: cy - ((cy - cur.y) * k) / cur.k });
+  }
+
+  function resetZoom() {
+    const cur = pendingView ?? view;
+    const cx = size.width / 2;
+    const cy = size.height / 2;
+    hintFaded = true;
+    scheduleView({ k: 1, x: cx - (cx - cur.x) / cur.k, y: cy - (cy - cur.y) / cur.k });
+  }
+
+  const mini = $derived.by(() => {
+    if (!data || !data.nodes.length || !size.width || !size.height) return null;
+    const bounds = canvasBounds(data.nodes);
+    if (!bounds) return null;
+    const pad = 120;
+    const bx = bounds.minX - pad;
+    const by = bounds.minY - pad;
+    const bw = Math.max(1, bounds.maxX - bounds.minX + pad * 2);
+    const bh = Math.max(1, bounds.maxY - bounds.minY + pad * 2);
+    const scale = Math.min((MINI_W - 12) / bw, (MINI_H - 12) / bh);
+    const ox = (MINI_W - bw * scale) / 2 - bx * scale;
+    const oy = (MINI_H - bh * scale) / 2 - by * scale;
+    const vpX = -view.x / view.k;
+    const vpY = -view.y / view.k;
+    const vpW = size.width / view.k;
+    const vpH = size.height / view.k;
+    return {
+      scale,
+      ox,
+      oy,
+      vp: { x: vpX * scale + ox, y: vpY * scale + oy, w: vpW * scale, h: vpH * scale },
+    };
+  });
+
+  function panFromMinimap(event: PointerEvent) {
+    if (!mini) return;
+    const rect = (event.currentTarget as Element).getBoundingClientRect();
+    const mx = event.clientX - rect.left;
+    const my = event.clientY - rect.top;
+    const wx = (mx - mini.ox) / mini.scale;
+    const wy = (my - mini.oy) / mini.scale;
+    const cur = pendingView ?? view;
+    hintFaded = true;
+    scheduleView({ k: cur.k, x: size.width / 2 - wx * cur.k, y: size.height / 2 - wy * cur.k });
+  }
 
   // ---------- Loading ----------
 
@@ -251,6 +312,18 @@
       event.preventDefault();
       event.stopPropagation();
       selected = null;
+    } else if (event.key === "+" || event.key === "=") {
+      event.preventDefault();
+      zoomBy(1.2);
+    } else if (event.key === "-") {
+      event.preventDefault();
+      zoomBy(1 / 1.2);
+    } else if (event.key === "0") {
+      event.preventDefault();
+      resetZoom();
+    } else if (event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      fit();
     }
   }
 </script>
@@ -261,7 +334,7 @@
     <span class="badge" title="Canvases open as they are; edit them in Obsidian or another canvas editor">Read-only</span>
     <span class="spacer"></span>
     <span class="zoom" aria-label="Zoom">{zoomLabel}</span>
-    <button class="button fit" title="Fit the canvas in the window" onclick={fit}><Maximize size={13} /> Fit</button>
+    <button class="button fit" title="Fit the canvas in the window (F)" onclick={fit}><Maximize size={13} /> Fit</button>
   </header>
 
   {#if error !== null}
@@ -280,7 +353,12 @@
       aria-label="Canvas"
       tabindex="0"
       bind:this={stage}
-      onpointerdown={onPointerDown}
+      style:background-position="{view.x}px {view.y}px"
+      style:background-size="{Math.max(10, 24 * view.k)}px {Math.max(10, 24 * view.k)}px"
+      onpointerdown={(event) => {
+        hintFaded = true;
+        onPointerDown(event);
+      }}
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}
       onpointercancel={onPointerUp}
@@ -355,7 +433,64 @@
       {#if data && !nodes.length}
         <div class="empty">This canvas is empty.</div>
       {/if}
-      <div class="hint">Drag to move · Scroll to zoom · Click a card to select it · Esc clears the selection</div>
+
+      {#if mini && nodes.length > 0}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="minimap"
+          title="Click or drag to pan"
+          onpointerdown={(event) => {
+            event.stopPropagation();
+            (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+            panFromMinimap(event);
+          }}
+          onpointermove={(event) => {
+            if (event.buttons & 1) panFromMinimap(event);
+          }}
+        >
+          <svg viewBox="0 0 {MINI_W} {MINI_H}" width={MINI_W} height={MINI_H} aria-hidden="true">
+            {#each groups as node (node.id)}
+              <rect
+                x={node.x * mini.scale + mini.ox}
+                y={node.y * mini.scale + mini.oy}
+                width={Math.max(2, node.width * mini.scale)}
+                height={Math.max(2, node.height * mini.scale)}
+                rx="2"
+                class="mini-group"
+              />
+            {/each}
+            {#each cards as node (node.id)}
+              <rect
+                x={node.x * mini.scale + mini.ox}
+                y={node.y * mini.scale + mini.oy}
+                width={Math.max(2.5, node.width * mini.scale)}
+                height={Math.max(2.5, node.height * mini.scale)}
+                rx="1.5"
+                class="mini-card"
+                class:selected={selected === node.id}
+              />
+            {/each}
+            <rect
+              x={mini.vp.x}
+              y={mini.vp.y}
+              width={Math.max(6, mini.vp.w)}
+              height={Math.max(6, mini.vp.h)}
+              rx="2"
+              class="mini-viewport"
+            />
+          </svg>
+        </div>
+      {/if}
+
+      <div class="zoom-controls" role="toolbar" tabindex="-1" aria-label="Zoom controls" onpointerdown={(event) => event.stopPropagation()}>
+        <button class="zoom-btn" title="Zoom out (-)" aria-label="Zoom out" onclick={() => zoomBy(1 / 1.2)}><Minus size={13} /></button>
+        <button class="zoom-pct" title="Reset to 100% (0)" onclick={resetZoom}>{zoomLabel}</button>
+        <button class="zoom-btn" title="Zoom in (+)" aria-label="Zoom in" onclick={() => zoomBy(1.2)}><Plus size={13} /></button>
+        <span class="zoom-sep"></span>
+        <button class="zoom-btn" title="Fit all (F)" aria-label="Fit canvas" onclick={fit}><Maximize size={13} /></button>
+      </div>
+
+      <div class="hint" class:faded={hintFaded}>Drag to move · Scroll to zoom · +/- zoom · F fit · Esc clears selection</div>
     </div>
   {/if}
 </div>
@@ -625,9 +760,94 @@
     padding: 4px 10px;
     border-radius: 6px;
     background: color-mix(in srgb, var(--ui-panel) 85%, transparent);
+    backdrop-filter: blur(8px);
     color: var(--ui-text-3);
     font-size: 11.5px;
     pointer-events: none;
     white-space: nowrap;
+    transition: opacity 0.4s ease;
+  }
+  .hint.faded {
+    opacity: 0;
+  }
+  .minimap {
+    position: absolute;
+    left: 14px;
+    bottom: 14px;
+    border: 1px solid var(--ui-strong-border);
+    border-radius: 9px;
+    background: var(--ui-overlay-translucent, var(--ui-overlay));
+    backdrop-filter: blur(12px);
+    box-shadow: var(--hc-shadow-sm, 0 6px 18px rgba(0, 0, 0, 0.2));
+    overflow: hidden;
+    cursor: crosshair;
+  }
+  .minimap svg {
+    display: block;
+  }
+  .mini-group {
+    fill: color-mix(in srgb, var(--ui-text-3) 12%, transparent);
+    stroke: var(--ui-border);
+    stroke-width: 1;
+  }
+  .mini-card {
+    fill: var(--ui-text-3);
+    opacity: 0.72;
+  }
+  .mini-card.selected {
+    fill: var(--ui-accent);
+    opacity: 1;
+  }
+  .mini-viewport {
+    fill: rgba(var(--ui-accent-rgb), 0.14);
+    stroke: var(--ui-accent);
+    stroke-width: 1.25;
+  }
+  .zoom-controls {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--ui-strong-border);
+    border-radius: 8px;
+    background: var(--ui-overlay-translucent, var(--ui-overlay));
+    backdrop-filter: blur(12px);
+    box-shadow: var(--hc-shadow-sm, 0 6px 18px rgba(0, 0, 0, 0.2));
+  }
+  .zoom-btn,
+  .zoom-pct {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 24px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ui-text-2);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    transition: background-color 0.1s, color 0.1s;
+  }
+  .zoom-btn {
+    width: 24px;
+    padding: 0;
+  }
+  .zoom-pct {
+    min-width: 44px;
+    padding: 0 6px;
+  }
+  .zoom-btn:hover,
+  .zoom-pct:hover {
+    background: var(--ui-chip);
+    color: var(--ui-text);
+  }
+  .zoom-sep {
+    width: 1px;
+    height: 14px;
+    margin: 0 2px;
+    background: var(--ui-border);
   }
 </style>

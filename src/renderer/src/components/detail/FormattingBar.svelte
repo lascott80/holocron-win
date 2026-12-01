@@ -24,9 +24,12 @@
   import Popover from "./Popover.svelte";
   import TableSizePicker from "./TableSizePicker.svelte";
   import CheatSheet from "./CheatSheet.svelte";
+  import { app } from "../../lib/app.svelte";
   import { commandById, runCommand } from "../../lib/commands";
   import { editor } from "../../lib/host";
   import { menu } from "../../lib/menu.svelte";
+
+  const activeSet = $derived(new Set(app.activeFormats));
 
   interface Button {
     id: string;
@@ -108,7 +111,15 @@
 </script>
 
 {#snippet format(button: Button)}
-  <button class="format-button" title={tooltip(button)} aria-label={button.title} onmousedown={keepFocus} onclick={() => runCommand(button.id)}>
+  <button
+    class="format-button"
+    class:active={activeSet.has(button.id)}
+    aria-pressed={activeSet.has(button.id)}
+    title={tooltip(button)}
+    aria-label={button.title}
+    onmousedown={keepFocus}
+    onclick={() => runCommand(button.id)}
+  >
     <button.icon size={15} strokeWidth={1.9} />
   </button>
 {/snippet}
@@ -122,6 +133,7 @@
     <button
       class="format-button"
       class:open={headingOpen}
+      class:active={activeSet.has("heading")}
       title="Heading — # Heading, ## Heading… ({headingShortcut})"
       aria-label="Heading"
       aria-haspopup="menu"
@@ -219,11 +231,16 @@
     border-radius: 5px;
     background: transparent;
     color: var(--ui-text-2);
+    transition: background-color 0.1s ease, color 0.1s ease;
   }
   .format-button:hover,
   .format-button.open {
     background: var(--ui-chip);
     color: var(--ui-text);
+  }
+  .format-button.active {
+    background: rgba(var(--ui-accent-rgb), 0.16);
+    color: var(--ui-accent);
   }
   .format-button:active {
     background: color-mix(in srgb, var(--ui-chip) 70%, var(--ui-strong-border));

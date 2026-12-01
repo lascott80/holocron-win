@@ -200,6 +200,44 @@ export const holocronTheme = EditorView.theme(
     },
     ".cm-task-done": { color: c.muted, textDecoration: "line-through", textDecorationColor: c.faint },
 
+    // Optional note cover banner & page icon (frontmatter `banner:` / `icon:`)
+    ".cm-note-hero": { display: "flex", flexDirection: "column", marginBottom: "8px" },
+    ".cm-note-banner": {
+      width: "100%",
+      height: "156px",
+      borderRadius: "10px",
+      overflow: "hidden",
+      border: `1px solid ${c.border}`,
+      backgroundColor: c.raised,
+      position: "relative",
+    },
+    ".cm-note-banner img": {
+      width: "100%",
+      height: "100%",
+      objectFit: "cover",
+      display: "block",
+    },
+    ".cm-note-icon": {
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      width: "48px",
+      height: "48px",
+      fontSize: "34px",
+      lineHeight: "1",
+      borderRadius: "12px",
+      userSelect: "none",
+    },
+    ".cm-note-icon.has-banner": {
+      marginTop: "-26px",
+      marginLeft: "14px",
+      position: "relative",
+      zIndex: "2",
+      backgroundColor: c.bg,
+      border: `2px solid ${c.bg}`,
+      boxShadow: "var(--hc-shadow-sm, 0 4px 12px rgba(0,0,0,0.2))",
+    },
+
     // Properties (frontmatter)
     ".cm-properties": {
       display: "flex",
@@ -362,8 +400,9 @@ export const holocronTheme = EditorView.theme(
     ".cm-embed-body .cm-editor": { backgroundColor: "transparent" },
     ".cm-embed-message": { color: c.muted, fontSize: "13px", fontStyle: "italic" },
 
-    // Focus mode: dim all but the current paragraph; room to centre any line.
+    // Focus mode & typewriter scrolling: generous vertical breathing room to centre any line.
     "&.cm-focus-mode .cm-scroller": { paddingTop: "40vh", paddingBottom: "50vh" },
+    "&.cm-typewriter-mode .cm-scroller": { paddingTop: "42vh", paddingBottom: "48vh" },
     ".cm-dimmed, &.cm-focus-mode:not(.cm-mode-reading) .cm-content > :not(.cm-line)": { opacity: "0.28", transition: "opacity 0.2s ease-out" },
     "&.cm-focus-mode .cm-line": { transition: "opacity 0.2s ease-out" },
 

@@ -3,7 +3,7 @@
      a Tab and Close, over an editor, the canvas viewer, the Base view or an empty placeholder.
      The focused pane's header has the accent underline. -->
 <script lang="ts">
-  import { ChevronDown, ExternalLink, Link2, Link2Off, X } from "@lucide/svelte";
+  import { ChevronDown, ExternalLink, Link2, Link2Off, Search, SplitSquareHorizontal, X } from "@lucide/svelte";
   import type { PaneLeaf, PaneMode } from "@core/layout";
   import { app } from "../../lib/app.svelte";
   import { run } from "../../lib/host";
@@ -69,7 +69,23 @@
       <BaseView base={{ path: info.path, title: info.title, revision: info.revision }} reportStats={false} />
     {/await}
   {:else}
-    <div class="empty">Nothing open here yet. Drop a note on the pane, or link it to the main editor.</div>
+    <div class="empty">
+      <SplitSquareHorizontal size={24} strokeWidth={1.6} />
+      <p class="empty-title">Empty pane</p>
+      <p class="empty-hint">Drop a note here, link it to follow the main editor, or pick a note.</p>
+      <div class="empty-actions">
+        <button class="button" onclick={() => run("setPaneLinked", leaf.id, true)}><Link2 size={13} /> Link to main</button>
+        <button
+          class="button"
+          onclick={() => {
+            app.focusPane(leaf.id);
+            app.showQuickOpen();
+          }}
+        >
+          <Search size={13} /> Open note…
+        </button>
+      </div>
+    </div>
   {/if}
 </section>
 
@@ -139,11 +155,32 @@
   .empty {
     flex: 1;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    gap: 8px;
     padding: 24px;
     text-align: center;
     color: var(--ui-text-3);
     font-size: 13px;
+  }
+  .empty-title {
+    margin: 2px 0 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ui-text);
+  }
+  .empty-hint {
+    margin: 0;
+    max-width: 280px;
+    font-size: 12.5px;
+    color: var(--ui-text-2);
+  }
+  .empty-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 6px;
   }
 </style>

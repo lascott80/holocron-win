@@ -219,6 +219,7 @@ export const commands: Command[] = [
   { id: "foldAllHeadings", title: "Fold All Headings", enabled: hasNote, run: ed("foldAllHeadings") },
   { id: "unfoldAll", title: "Unfold All", enabled: hasNote, run: ed("unfoldAll") },
   { id: "focusMode", title: "Focus Mode", shortcut: "Ctrl+Alt+F", enabled: hasNote, checked: () => app.focusMode, run: () => (app.focusMode = !app.focusMode) },
+  { id: "typewriterMode", title: "Typewriter Scrolling", enabled: hasNote, checked: () => app.settings.typewriterMode, run: () => app.setSetting("typewriterMode", !app.settings.typewriterMode) },
 
   // Go
   { id: "today", title: "Open Today’s Note", shortcut: "Ctrl+Shift+D", enabled: hasVault, run: () => run("openDailyNote") },
@@ -365,7 +366,7 @@ export const menus: { title: string; items: (string | MenuGroup)[] }[] = [
       "toggleSidebar", "toggleInspector", "-",
       "splitRight", "splitDown", "openReadingViewBeside", "closePane", "closeSplit", "focusNextPane", "focusPreviousPane", "stackTabs",
       { title: "Workspaces", items: () => ["saveWorkspace", "deleteWorkspace", "loadLastWorkspace", "-", ...workspaceCommands().map((command) => command.id)] },
-      "-", "graphView", "localGraph", "toggleFormattingBar", "readableLineLength", "backlinksInNote", "showTasks", { title: "Sort Files", items: FILE_SORTS.map(({ value }) => `sortFiles:${value}`) }, { title: "Sort Search Results", items: SEARCH_SORTS.map(({ value }) => `sortSearch:${value}`) }, "-", "zoomIn", "zoomOut", "zoomReset", "-", "mode:livePreview", "mode:source", "mode:reading", "-", "toggleReading", "toggleSource", "focusMode", "-", "foldHeading", "unfoldHeading", "foldAllHeadings", "unfoldAll",
+      "-", "graphView", "localGraph", "toggleFormattingBar", "readableLineLength", "backlinksInNote", "showTasks", { title: "Sort Files", items: FILE_SORTS.map(({ value }) => `sortFiles:${value}`) }, { title: "Sort Search Results", items: SEARCH_SORTS.map(({ value }) => `sortSearch:${value}`) }, "-", "zoomIn", "zoomOut", "zoomReset", "-", "mode:livePreview", "mode:source", "mode:reading", "-", "toggleReading", "toggleSource", "focusMode", "typewriterMode", "-", "foldHeading", "unfoldHeading", "foldAllHeadings", "unfoldAll",
     ],
   },
   { title: "Go", items: ["today", "calendar", "previousDaily", "nextDaily", "-", "back", "forward", "-", "nextTab", "previousTab"] },

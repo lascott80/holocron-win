@@ -427,10 +427,132 @@ const solarizedLight: Theme = {
   accent: { glyph: "#268BD2", text: "#1B6FA8", fill: "#1D6EA8" },
 };
 
+// Catppuccin Mocha (catppuccin.com).
+const catppuccinMocha: Theme = {
+  id: "catppuccin-mocha",
+  name: "Catppuccin Mocha",
+  kind: "dark",
+  source: "Catppuccin Mocha",
+  palette: {
+    editorBackground: "#1E1E2E", sidebarBackground: "#181825", titleBar: "#181825", panelBackground: "#181825",
+    overlayBackground: "#1E1E2E", raised: "#26263A", chip: "#313244",
+    border: "#313244", strongBorder: "#45475A",
+    strongText: "#CDD6F4", text: "#CDD6F4", bodyText: "#CDD6F4", emphasizedSecondaryText: "#BAC2DE",
+    secondaryText: "#A6ADC8", tertiaryText: "#9399B2", faintText: "#6C7086",
+    codeBackground: "#181825", synced: "#A6E3A1", warning: "#F9E2AF", danger: "#F38BA8",
+  },
+  syntax: {
+    keyword: "#CBA6F7", control: "#CBA6F7", string: "#A6E3A1", number: "#FAB387", comment: "#7F849C",
+    function: "#89B4FA", type: "#F9E2AF", variable: "#CDD6F4", property: "#89DCEB", attribute: "#F9E2AF",
+    tag: "#F38BA8", punctuation: "#9399B2", regexp: "#F5C2E7", meta: "#F5C2E7",
+  },
+  heading: "#CBA6F7",
+  quote: "#BAC2DE",
+  selection: "#45475A",
+  highlight: "rgba(249, 226, 175, 0.28)",
+  searchMatch: "#F9E2AF",
+  callouts: {
+    blue: ["#89B4FA", "#89B4FA"], green: ["#A6E3A1", "#A6E3A1"], purple: ["#CBA6F7", "#CBA6F7"],
+    yellow: ["#F9E2AF", "#F9E2AF"], red: ["#F38BA8", "#F38BA8"], gray: ["#9399B2", "#BAC2DE"],
+  },
+  accent: { glyph: "#89B4FA", text: "#B4BEFE", fill: "#3B65B0" },
+};
+
+// Tokyo Night (enkia/tokyo-night-vscode-theme).
+const tokyoNight: Theme = {
+  id: "tokyo-night",
+  name: "Tokyo Night",
+  kind: "dark",
+  source: "Tokyo Night",
+  palette: {
+    editorBackground: "#1A1B26", sidebarBackground: "#16161E", titleBar: "#16161E", panelBackground: "#16161E",
+    overlayBackground: "#1F2335", raised: "#24283B", chip: "#292E42",
+    border: "#292E42", strongBorder: "#3B4261",
+    strongText: "#D5DCFF", text: "#C0CAF5", bodyText: "#C0CAF5", emphasizedSecondaryText: "#A9B1D6",
+    secondaryText: "#9AA5CE", tertiaryText: "#7E89B4", faintText: "#565F89",
+    codeBackground: "#16161E", synced: "#9ECE6A", warning: "#E0AF68", danger: "#F7768E",
+  },
+  syntax: {
+    keyword: "#BB9AF7", control: "#BB9AF7", string: "#9ECE6A", number: "#FF9E64", comment: "#6B749C",
+    function: "#7AA2F7", type: "#2AC3DE", variable: "#C0CAF5", property: "#73DACA", attribute: "#7AA2F7",
+    tag: "#F7768E", punctuation: "#89DDFF", regexp: "#B4F9F8", meta: "#7DCFFF",
+  },
+  heading: "#7AA2F7",
+  quote: "#A9B1D6",
+  selection: "#33467C",
+  highlight: "rgba(224, 175, 104, 0.3)",
+  searchMatch: "#E0AF68",
+  callouts: {
+    blue: ["#7AA2F7", "#7AA2F7"], green: ["#9ECE6A", "#9ECE6A"], purple: ["#BB9AF7", "#BB9AF7"],
+    yellow: ["#E0AF68", "#E0AF68"], red: ["#F7768E", "#F7768E"], gray: ["#7E89B4", "#A9B1D6"],
+  },
+  accent: { glyph: "#7AA2F7", text: "#89B4FA", fill: "#365BB0" },
+};
+
+// Warm editorial paper light palette with crisp ink contrast.
+const warmPaper: Theme = {
+  id: "warm-paper",
+  name: "Warm Paper",
+  kind: "light",
+  source: "Holocron Warm Paper",
+  palette: {
+    editorBackground: "#FAF7F2", sidebarBackground: "#F1ECE2", titleBar: "#F1ECE2", panelBackground: "#F4EFE6",
+    overlayBackground: "#FDFBF7", raised: "#FDFBF7", chip: "#E6DFD3",
+    border: "#E1D9CB", strongBorder: "#C8BEB0",
+    strongText: "#1E1B16", text: "#2B261F", bodyText: "#312C24", emphasizedSecondaryText: "#453E34",
+    secondaryText: "#635A4E", tertiaryText: "#72685B", faintText: "#9E9486",
+    codeBackground: "#F1ECE2", synced: "#2B7A4B", warning: "#9A6300", danger: "#B8332A",
+  },
+  syntax: {
+    keyword: "#7E3F98", control: "#7E3F98", string: "#2E6F40", number: "#A84A1C", comment: "#857B6E",
+    function: "#255D96", type: "#8C5E14", variable: "#312C24", property: "#1B6B73", attribute: "#1B6B73",
+    tag: "#B8332A", punctuation: "#635A4E", regexp: "#2E6F40", meta: "#6B4CA8",
+  },
+  heading: "#1E1B16",
+  quote: "#52493D",
+  highlight: "rgba(235, 190, 68, 0.38)",
+  searchMatch: "#D49B1A",
+  callouts: {
+    blue: ["#255D96", "#1D4C7A"], green: ["#2B7A4B", "#21613B"], purple: ["#6B4CA8", "#553A8A"],
+    yellow: ["#A87400", "#7D5600"], red: ["#B8332A", "#96261E"], gray: ["#72685B", "#52493D"],
+  },
+  accent: { glyph: "#A14F24", text: "#8C421C", fill: "#9B4B20" },
+};
+
+// Rosé Pine Dawn (rosepinetheme.com).
+const rosePineDawn: Theme = {
+  id: "rose-pine-dawn",
+  name: "Rosé Pine Dawn",
+  kind: "light",
+  source: "Rosé Pine Dawn",
+  palette: {
+    editorBackground: "#FAF4ED", sidebarBackground: "#F2E9E1", titleBar: "#F2E9E1", panelBackground: "#F2E9E1",
+    overlayBackground: "#FFFAF3", raised: "#FFFAF3", chip: "#E8DDD3",
+    border: "#DFDAD9", strongBorder: "#CECACD",
+    strongText: "#464261", text: "#575279", bodyText: "#575279", emphasizedSecondaryText: "#575279",
+    secondaryText: "#6E6A86", tertiaryText: "#797593", faintText: "#9893A5",
+    codeBackground: "#F2E9E1", synced: "#286983", warning: "#B87518", danger: "#B44564",
+  },
+  syntax: {
+    keyword: "#286983", control: "#286983", string: "#B87518", number: "#B4637A", comment: "#797593",
+    function: "#B4637A", type: "#56949F", variable: "#575279", property: "#56949F", attribute: "#907AA9",
+    tag: "#286983", punctuation: "#6E6A86", regexp: "#B87518", meta: "#907AA9",
+  },
+  heading: "#575279",
+  quote: "#6E6A86",
+  highlight: "rgba(234, 157, 52, 0.3)",
+  searchMatch: "#EA9D34",
+  callouts: {
+    blue: ["#286983", "#1F556B"], green: ["#3F7D6A", "#2F6152"], purple: ["#7A6396", "#644E80"],
+    yellow: ["#B87518", "#8F5A0F"], red: ["#B44564", "#91324D"], gray: ["#797593", "#575279"],
+  },
+  accent: { glyph: "#286983", text: "#1F556B", fill: "#286983" },
+};
+
 /** Every theme, dark ones first, in picker order. */
 export const themes: readonly Theme[] = [
-  holocronDark, darkPlus, oneDark, dracula, nord, githubDark, solarizedDark,
-  holocronLight, lightPlus, githubLight, solarizedLight,
+  holocronDark, darkPlus, oneDark, dracula, nord, githubDark, solarizedDark, catppuccinMocha, tokyoNight,
+  holocronLight, warmPaper, rosePineDawn, lightPlus, githubLight, solarizedLight,
 ];
 
 export const darkThemes = themes.filter((theme) => theme.kind === "dark");

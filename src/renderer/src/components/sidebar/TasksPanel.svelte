@@ -2,7 +2,7 @@
      grouped by note. Ticking a box toggles it in the note; clicking the text
      reveals the line. A filter box narrows by text or, with "#tag", by tag. -->
 <script lang="ts">
-  import { ChevronRight, CircleX, ListChecks } from "@lucide/svelte";
+  import { Check, CheckCircle2, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleX, ListChecks } from "@lucide/svelte";
   import { SvelteSet } from "svelte/reactivity";
   import type { NoteTasks } from "@core/vaultIndex";
   import { plainText } from "@core/noteParser";
@@ -12,13 +12,22 @@
   type DisplayNoteTasks = Omit<NoteTasks, "tasks"> & {
     tasks: (NoteTasks["tasks"][number] & { label: string })[];
   };
+  type StatusFilter = "open" | "important" | "partial" | "all";
 
   let notes = $state<DisplayNoteTasks[]>([]);
   let request = 0;
   let filter = $state("");
-  let includeDone = $state(false);
+  let statusFilter = $state<StatusFilter>("open");
+  const includeDone = $derived(statusFilter === "all");
   let field = $state<HTMLInputElement>();
   const collapsed = new SvelteSet<string>();
+
+  const statusChips: { id: StatusFilter; label: string }[] = [
+    { id: "open", label: "Open" },
+    { id: "important", label: "Important" },
+    { id: "partial", label: "In progress" },
+    { id: "all", label: "All" },
+  ];
 
   const revision = $derived(app.vault?.indexRevision ?? -1);
   const root = $derived(app.vault?.root ?? "");
@@ -65,15 +74,26 @@
 
   const shown = $derived.by(() => {
     const words = parsed.words;
-    if (words.length === 0) return notes;
     return notes
       .map((note) => {
-        const noteMatches = words.every((word) => note.title.toLowerCase().includes(word));
-        const tasks = noteMatches ? note.tasks : note.tasks.filter((task) => words.every((word) => task.text.toLowerCase().includes(word)));
+        const noteMatches = words.length === 0 || words.every((word) => note.title.toLowerCase().includes(word));
+        const tasks = note.tasks.filter((task) => {
+          if (statusFilter === "important" && task.status !== "!") return false;
+          if (statusFilter === "partial" && task.status !== "/") return false;
+          if (!noteMatches && !words.every((word) => task.text.toLowerCase().includes(word))) return false;
+          return true;
+        });
         return { ...note, tasks };
       })
       .filter((note) => note.tasks.length > 0);
   });
+
+  const allCollapsed = $derived(shown.length > 0 && shown.every((note) => collapsed.has(note.path)));
+
+  function toggleAllCollapsed() {
+    if (allCollapsed) collapsed.clear();
+    else for (const note of shown) collapsed.add(note.path);
+  }
 
   const openCount = $derived(shown.reduce((sum, note) => sum + note.tasks.filter((task) => !task.done).length, 0));
   const summary = $derived.by(() => {
@@ -113,14 +133,52 @@
         <CircleX size={14} />
       </button>
     {/if}
-    <button class="option" class:on={includeDone} title="Show completed tasks" aria-label="Show completed tasks" aria-pressed={includeDone} onclick={() => (includeDone = !includeDone)}>✓</button>
+    <button
+      class="option"
+      class:on={includeDone}
+      title="Show completed tasks"
+      aria-label="Show completed tasks"
+      aria-pressed={includeDone}
+      onclick={() => (statusFilter = includeDone ? "open" : "all")}
+    >
+      <Check size={12} strokeWidth={2.5} />
+    </button>
   </div>
 
-  <div class="summary">{summary}</div>
+  <div class="chips" role="group" aria-label="Filter by status">
+    {#each statusChips as chip (chip.id)}
+      <button class="chip" class:active={statusFilter === chip.id} onclick={() => (statusFilter = chip.id)}>
+        {chip.label}
+      </button>
+    {/each}
+  </div>
+
+  <div class="summary-row">
+    <span class="summary">{summary}</span>
+    {#if shown.length > 1}
+      <button
+        class="collapse-all"
+        title={allCollapsed ? "Expand all notes" : "Collapse all notes"}
+        aria-label={allCollapsed ? "Expand all notes" : "Collapse all notes"}
+        onclick={toggleAllCollapsed}
+      >
+        {#if allCollapsed}<ChevronsUpDown size={13} />{:else}<ChevronsDownUp size={13} />{/if}
+      </button>
+    {/if}
+  </div>
 
   <div class="list">
+    {#if shown.length === 0 && app.vault}
+      <div class="empty-tasks">
+        <CheckCircle2 size={26} strokeWidth={1.6} />
+        <span class="empty-title">{filter.trim() || statusFilter !== "open" ? "No matching tasks" : "All caught up"}</span>
+        <span class="empty-hint">{filter.trim() || statusFilter !== "open" ? "Try clearing your filter." : "Open checklist items across your vault appear here."}</span>
+      </div>
+    {/if}
     {#each shown as note (note.path)}
       {@const open = !collapsed.has(note.path)}
+      {@const doneCount = note.total - note.open}
+      {@const donePct = note.total > 0 ? Math.round((doneCount / note.total) * 100) : 0}
       <div class="note">
         <div class="note-header">
           <button class="disclosure" class:open aria-label={open ? "Collapse" : "Expand"} aria-expanded={open} onclick={() => toggleNote(note.path)}>
@@ -128,6 +186,9 @@
           </button>
           <button class="note-title" title={note.path} onclick={() => run("open", note.path, false)}>
             <span class="title">{note.title}</span>
+            {#if note.total > 0 && doneCount > 0}
+              <span class="note-progress" title="{doneCount} of {note.total} done"><span class="note-progress-fill" style:width="{donePct}%"></span></span>
+            {/if}
             <span class="count-chip">{note.open}{note.total !== note.open ? `/${note.total}` : ""}</span>
           </button>
         </div>
@@ -143,7 +204,7 @@
                 title={task.status !== " " && !task.done ? `Status [${task.status}] — click to complete` : task.done ? "Done — click to reopen" : "Click to complete"}
                 onclick={() => toggle(note, task.line)}
               >
-                {#if task.done}✓{:else if task.status !== " "}{task.status}{/if}
+                {#if task.done}<Check size={11} strokeWidth={2.8} />{:else if task.status !== " "}{task.status}{/if}
               </button>
               <button class="text" title="Line {task.line}" onclick={() => reveal(note, task.line)}>{task.label}</button>
             </div>
@@ -207,15 +268,17 @@
   }
   .option {
     flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 24px;
-    height: 20px;
+    height: 22px;
     padding: 0;
     border: 0;
-    border-radius: 4px;
+    border-radius: 5px;
     background: transparent;
     color: var(--ui-text-2);
-    font-size: 12px;
-    font-weight: 700;
+    transition: background-color 0.1s, color 0.1s;
   }
   .option:hover:not(.on) {
     background: color-mix(in srgb, var(--ui-strong-border) 55%, transparent);
@@ -225,11 +288,90 @@
     background: var(--ui-fill);
     color: #fff;
   }
-  .summary {
+  .chips {
+    display: flex;
+    gap: 4px;
+    padding: 0 10px 6px;
+    flex-wrap: wrap;
+  }
+  .chip {
+    height: 21px;
+    padding: 0 8px;
+    border: 1px solid var(--ui-border);
+    border-radius: 10px;
+    background: transparent;
+    color: var(--ui-text-3);
+    font-size: 11px;
+    font-weight: 500;
+    transition: background-color 0.1s, color 0.1s, border-color 0.1s;
+  }
+  .chip:hover:not(.active) {
+    background: var(--ui-chip);
+    color: var(--ui-text);
+  }
+  .chip.active {
+    background: rgba(var(--ui-accent-rgb), 0.16);
+    border-color: rgba(var(--ui-accent-rgb), 0.35);
+    color: var(--ui-accent-text);
+  }
+  .summary-row {
     flex: none;
-    padding: 0 14px 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px 6px 14px;
+  }
+  .summary {
     font-size: 11.5px;
     color: var(--ui-text-3);
+  }
+  .collapse-all {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ui-text-3);
+  }
+  .collapse-all:hover {
+    background: var(--ui-chip);
+    color: var(--ui-text);
+  }
+  .empty-tasks {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 36px 20px;
+    text-align: center;
+    color: var(--ui-text-3);
+  }
+  .empty-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ui-text-2);
+  }
+  .empty-hint {
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .note-progress {
+    flex: none;
+    width: 24px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--ui-chip);
+    overflow: hidden;
+  }
+  .note-progress-fill {
+    display: block;
+    height: 100%;
+    border-radius: 2px;
+    background: var(--ui-synced);
   }
   .list {
     flex: 1;

@@ -8,6 +8,7 @@
      spans the whole strip (overlapping, offset by invisible spacers), with its
      header and editor at the column's own place along it. -->
 <script lang="ts">
+  import { Pin, X } from "@lucide/svelte";
   import { tick } from "svelte";
   import { isBase, isCanvas } from "@core/paths";
   import { app } from "../../lib/app.svelte";
@@ -99,10 +100,49 @@
       onfocusincapture={() => app.focusPane("tab:" + tab.id)}
       onpointerdowncapture={() => focusColumn(tab.id)}
     >
-      <button class="header" style:left="{index * HEADER}px" style:right="{(tabs.length - 1 - index) * HEADER}px" title={tab.path} aria-pressed={isActive} onclick={() => activate(tab.id)}>
+      <div
+        class="header"
+        role="button"
+        tabindex="0"
+        style:left="{index * HEADER}px"
+        style:right="{(tabs.length - 1 - index) * HEADER}px"
+        title={tab.path}
+        aria-pressed={isActive}
+        onclick={() => activate(tab.id)}
+        onkeydown={(event) => (event.key === "Enter" || event.key === " ") && activate(tab.id)}
+      >
         <span class="label">{tab.title}</span>
         {#if tab.isDirty}<span class="dirty" aria-label="Unsaved changes"></span>{/if}
-      </button>
+        <span class="spine-actions">
+          {#if tab.path}
+            <button
+              class="spine-btn"
+              class:pinned={tab.pinned}
+              title={tab.pinned ? "Unpin tab" : "Pin tab"}
+              aria-label={tab.pinned ? `Unpin ${tab.title}` : `Pin ${tab.title}`}
+              onclick={(event) => {
+                event.stopPropagation();
+                run("togglePinTab", tab.id);
+              }}
+            >
+              <Pin size={11} />
+            </button>
+          {/if}
+          {#if !tab.pinned}
+            <button
+              class="spine-btn"
+              title="Close tab"
+              aria-label="Close {tab.title}"
+              onclick={(event) => {
+                event.stopPropagation();
+                run("closeTab", tab.id);
+              }}
+            >
+              <X size={12} />
+            </button>
+          {/if}
+        </span>
+      </div>
       <div class="body">
         {#if isActive || (index >= mountRange.start && index < mountRange.end)}
           {#if tab.path && isCanvas(tab.path)}
@@ -163,7 +203,7 @@
     align-items: center;
     justify-content: flex-start;
     gap: 6px;
-    padding: 12px 0;
+    padding: 12px 0 8px;
     border: 0;
     border-right: 1px solid var(--ui-border);
     background: var(--ui-panel);
@@ -174,6 +214,11 @@
     cursor: default;
     overflow: hidden;
     pointer-events: auto;
+    box-shadow: -8px 0 20px rgba(0, 0, 0, 0.14);
+    transition: background-color 0.1s, color 0.1s;
+  }
+  .column:first-child .header {
+    box-shadow: none;
   }
   .header:hover {
     color: var(--ui-text-2);
@@ -182,19 +227,57 @@
   .column.active .header {
     color: var(--ui-text);
     font-weight: 500;
-    box-shadow: inset 2px 0 0 rgba(var(--ui-accent-rgb), 0.7);
+    box-shadow: inset 2px 0 0 rgba(var(--ui-accent-rgb), 0.75), -8px 0 20px rgba(0, 0, 0, 0.16);
+  }
+  .column:first-child.active .header {
+    box-shadow: inset 2px 0 0 rgba(var(--ui-accent-rgb), 0.75);
   }
   .label {
+    flex: 1;
+    min-height: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .dirty {
+    flex: none;
     display: inline-block;
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: var(--ui-text-3);
+    background: var(--ui-accent);
+  }
+  .spine-actions {
+    flex: none;
+    display: inline-flex;
+    flex-direction: column;
+    gap: 2px;
+    writing-mode: horizontal-tb;
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  .header:hover .spine-actions,
+  .header:focus-within .spine-actions {
+    opacity: 1;
+  }
+  .spine-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ui-text-3);
+  }
+  .spine-btn:hover {
+    background: color-mix(in srgb, var(--ui-strong-border) 55%, transparent);
+    color: var(--ui-text);
+  }
+  .spine-btn.pinned {
+    color: var(--ui-accent);
   }
   .body {
     flex: none;

@@ -1,11 +1,11 @@
 <!-- The status bar (UI-07): save status (SAV-06) on the left; word count
      (click for stats, UI-32), cursor position and the view-mode menu on the right. -->
 <script lang="ts">
-  import { ChevronDown } from "@lucide/svelte";
+  import { ChevronDown, Target } from "@lucide/svelte";
   import type { EditorMode } from "@shared/settings";
   import Popover from "./Popover.svelte";
   import { app } from "../../lib/app.svelte";
-  import { run } from "../../lib/host";
+  import { editor, run } from "../../lib/host";
   import { menu } from "../../lib/menu.svelte";
 
   const modes: { mode: EditorMode; title: string }[] = [
@@ -89,9 +89,38 @@
   );
   let statsButton = $state<HTMLButtonElement>();
   let statsOpen = $state(false);
+  let gotoButton = $state<HTMLButtonElement>();
+  let gotoOpen = $state(false);
+  let gotoInput = $state("");
+  const wordGoal = $derived(app.settings.wordGoal);
+  const goalPct = $derived(wordGoal > 0 ? Math.min(100, Math.round((words / wordGoal) * 100)) : 0);
+  const totalLines = $derived(app.text ? app.text.split("\n").length : 1);
+
   $effect(() => {
-    if (!doc) statsOpen = false;
+    if (!doc) {
+      statsOpen = false;
+      gotoOpen = false;
+    }
   });
+
+  function openGoto() {
+    gotoInput = String(app.cursor.line);
+    gotoOpen = !gotoOpen;
+  }
+
+  function submitGoto(event: SubmitEvent) {
+    event.preventDefault();
+    const target = Number.parseInt(gotoInput.trim(), 10);
+    if (!Number.isFinite(target) || target < 1) return;
+    gotoOpen = false;
+    editor()?.scrollToLine(Math.min(target, totalLines));
+  }
+
+  function setGoal(raw: string) {
+    const parsed = Number.parseInt(raw.trim(), 10);
+    const next = Number.isFinite(parsed) && parsed > 0 ? Math.min(100000, parsed) : 0;
+    if (next !== app.settings.wordGoal) app.setSetting("wordGoal", next);
+  }
   const stats = $derived.by(() => {
     if (!statsOpen) return [];
     const text = app.text;
@@ -153,15 +182,31 @@
     <button
       class="status-button"
       class:open={statsOpen}
-      title="Word count — click for characters and reading time"
+      title="Word count — click for statistics and word goal"
       aria-haspopup="dialog"
       aria-expanded={statsOpen}
       bind:this={statsButton}
       onclick={() => (statsOpen = !statsOpen)}
     >
-      {wordLabel}
+      <span>{wordLabel}</span>
+      {#if wordGoal > 0}
+        <span class="goal-chip" class:met={words >= wordGoal} title="{fmt(words)} / {fmt(wordGoal)} words ({goalPct}%)">
+          <span class="goal-track"><span class="goal-fill" style:width="{goalPct}%"></span></span>
+          <span>{goalPct}%</span>
+        </span>
+      {/if}
     </button>
-    <span class="position">Ln {fmt(app.cursor.line)}, Col {fmt(app.cursor.column)}</span>
+    <button
+      class="status-button position"
+      class:open={gotoOpen}
+      title="Click to jump to a line"
+      aria-haspopup="dialog"
+      aria-expanded={gotoOpen}
+      bind:this={gotoButton}
+      onclick={openGoto}
+    >
+      Ln {fmt(app.cursor.line)}, Col {fmt(app.cursor.column)}
+    </button>
   {:else if canvas}
     <span class="canvas-counts" title="Cards and connections in this canvas">{canvasLabel}</span>
     <div class="spacer"></div>
@@ -202,7 +247,48 @@
         <dt>Selected characters</dt>
         <dd>{fmt(selectedCharacters)}</dd>
       {/if}
+      <div class="divider"></div>
+      <dt class="goal-label"><Target size={12} /> Word goal</dt>
+      <dd>
+        <input
+          class="goal-input"
+          type="number"
+          min="0"
+          max="100000"
+          step="100"
+          placeholder="Off"
+          aria-label="Word count goal"
+          value={wordGoal || ""}
+          onchange={(event) => setGoal(event.currentTarget.value)}
+        />
+      </dd>
+      {#if wordGoal > 0}
+        <div class="goal-bar-wrap">
+          <div class="goal-bar-track"><div class="goal-bar-fill" class:met={words >= wordGoal} style:width="{goalPct}%"></div></div>
+          <span class="goal-bar-text">{fmt(words)} / {fmt(wordGoal)} ({goalPct}%)</span>
+        </div>
+      {/if}
     </dl>
+  </Popover>
+{/if}
+
+{#if gotoOpen}
+  <Popover anchor={gotoButton} placement="above" align="end" label="Go to line" onclose={() => (gotoOpen = false)}>
+    <form class="goto-form" onsubmit={submitGoto}>
+      <label class="goto-label" for="goto-line-input">Go to line (1–{fmt(totalLines)})</label>
+      <div class="goto-row">
+        <input
+          id="goto-line-input"
+          class="text-field goto-input"
+          type="number"
+          min="1"
+          max={totalLines}
+          bind:value={gotoInput}
+          data-autofocus
+        />
+        <button class="button primary goto-go" type="submit">Jump</button>
+      </div>
+    </form>
   </Popover>
 {/if}
 
@@ -306,5 +392,106 @@
     height: 1px;
     margin: 2px 0;
     background: var(--ui-border);
+  }
+  .goal-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: 4px;
+    font-size: 11px;
+    color: var(--ui-text-3);
+  }
+  .goal-chip.met {
+    color: var(--ui-synced);
+  }
+  .goal-track {
+    width: 34px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--ui-chip);
+    overflow: hidden;
+  }
+  .goal-fill {
+    display: block;
+    height: 100%;
+    border-radius: 2px;
+    background: var(--ui-accent);
+    transition: width 0.2s ease, background-color 0.2s ease;
+  }
+  .goal-chip.met .goal-fill {
+    background: var(--ui-synced);
+  }
+  .goal-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .goal-input {
+    width: 72px;
+    height: 24px;
+    padding: 0 6px;
+    border: 1px solid var(--ui-strong-border);
+    border-radius: 5px;
+    background: var(--ui-editor);
+    color: var(--ui-text);
+    font-size: 12px;
+    text-align: right;
+    outline: none;
+  }
+  .goal-input:focus {
+    border-color: var(--ui-accent);
+  }
+  .goal-bar-wrap {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 2px;
+  }
+  .goal-bar-track {
+    height: 5px;
+    border-radius: 3px;
+    background: var(--ui-chip);
+    overflow: hidden;
+  }
+  .goal-bar-fill {
+    height: 100%;
+    border-radius: 3px;
+    background: var(--ui-accent);
+    transition: width 0.2s ease, background-color 0.2s ease;
+  }
+  .goal-bar-fill.met {
+    background: var(--ui-synced);
+  }
+  .goal-bar-text {
+    font-size: 11px;
+    color: var(--ui-text-3);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .goto-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    width: 210px;
+  }
+  .goto-label {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--ui-text-2);
+  }
+  .goto-row {
+    display: flex;
+    gap: 6px;
+  }
+  .goto-input {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+  }
+  .goto-go {
+    height: 28px;
+    padding: 0 10px;
   }
 </style>
