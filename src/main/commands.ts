@@ -368,7 +368,7 @@ export function createCommands(app: HolocronApp): Record<string, Command> {
     }),
     /** A ```query block's results: the search service's hits trimmed to what the block shows (at most 200 notes, 3 lines each). */
     runQuery: async (query) => {
-      const outcome = await app.search.search(str(query).slice(0, 2000), false, false);
+      const outcome = await app.search.search(str(query).slice(0, 2000), false, false, { maxLines: 3 });
       return {
         hits: outcome.hits.slice(0, 200).map((hit) => ({ path: hit.path, title: hit.title, folder: dirname(hit.path), lines: hit.lines.slice(0, 3) })),
         total: outcome.hits.length,
@@ -396,7 +396,7 @@ export function createCommands(app: HolocronApp): Record<string, Command> {
     /** Links a note's unlinked mentions in the given source notes (all of them when null), LNK-15. */
     linkMentions: withVault((vault, path, sources) => vault.linkMentions(str(path), sources == null ? null : strings(sources))),
     notesTagged: withVault((vault, tag) => vault.index.notesTaggedWith(str(tag))),
-    search: (query, matchCase, useRegex) => app.search.search(str(query), bool(matchCase), bool(useRegex)),
+    search: (query, matchCase, useRegex) => app.search.search(str(query), bool(matchCase), bool(useRegex), { supersede: true }),
     noteTimes: withVault((vault, paths) => vault.noteTimes(strings(paths).slice(0, 1000))),
     /** Plain-text copy with a toast, e.g. "Copy results" in the search panel (SRCH-13). */
     copyToClipboard: withVault((vault, text, message) => {

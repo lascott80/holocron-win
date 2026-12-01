@@ -183,6 +183,8 @@ export class Vault {
   private resolver = new LinkResolver([]);
   private templatesCache: { revision: number; folder: string; templates: string[] } | null = null;
   private docStats = new Map<string, { created: number | null; modified: number | null }>();
+  /** Size + mtime of Holocron's own latest write per path, so watcher echoes skip redundant reads. */
+  private ownWrites = new Map<string, { size: number; mtimeMs: number }>();
 
   tabs: EditorTab[] = [];
   activeTabId: string | null = null;
@@ -376,7 +378,7 @@ export class Vault {
     const present = new Set(paths);
     const removed = [...this.index.allNotes.keys()].filter((path) => !present.has(path));
     this.indexCache?.keepOnly(present);
-    const unread = new Set(this.index.setPaths(paths));
+    const unread = new Set(this.index.setPaths(paths, paths === this.allNotes ? this.resolver : undefined));
     const toRead = paths.filter((path) => unread.has(path) || reread.has(path));
     const updated: { path: string; text: string }[] = [];
     if (toRead.length) {
@@ -429,14 +431,19 @@ export class Vault {
   // MARK: Outside changes
 
   /** Called by the watcher with vault paths that changed on disk. */
-  handleDiskChanges(paths: string[]) {
+  handleDiskChanges(paths: string[], updatesOnly = false) {
     if (this.closed) return;
     const changedNotes = paths.filter((path) => P.isNote(path));
-    this.reload(changedNotes);
+    const selfEchoes = updatesOnly ? this.tryIncrementalUpdate(paths, changedNotes) : null;
+    if (selfEchoes === null) {
+      this.reload(changedNotes);
+    }
     // A canvas or base on show (in a tab or a pane) changed, or went away: the viewer reloads it, or its tabs and panes close (UI-45, UI-46).
     const shownCanvases = new Set([...this.tabs, ...L.leaves(this.layout.root)].map((shown) => shown.path).filter((path): path is string => path !== null && P.isViewerFile(path)));
+    let viewerChanged = false;
     for (const path of shownCanvases) {
       if (!paths.some((changed) => changed === "" || P.isUnder(path, changed))) continue;
+      viewerChanged = true;
       if (!fsx.exists(this.abs(path))) {
         this.closeTabsShowing(path);
         for (const leaf of L.leaves(this.layout.root)) if (leaf.path === path && leaf.id !== L.MAIN_PANE) this.layout = L.removePane(this.layout, leaf.id);
@@ -444,8 +451,9 @@ export class Vault {
       } else if (P.isBase(path)) this.baseRevision++;
       else this.canvasRevision++;
     }
-    if (shownCanvases.size) this.changed();
+    if (viewerChanged) this.changed();
     for (const [path, document] of [...this.documents]) {
+      if (selfEchoes?.has(path)) continue;
       const affected = paths.some((changed) => changed === "" || changed === path || path.startsWith(changed + "/"));
       if (!affected) continue;
       document.reconcileWithDisk();
@@ -461,6 +469,67 @@ export class Vault {
         this.missingTimers.add(timer);
       }
     }
+  }
+
+  /**
+   * Fast path for in-place watcher `"update"` events on already-known files:
+   * avoids a full recursive `scanVault()` (and up to 10k `statSync`s in time-sort
+   * mode) after autosaves or single-file external edits. Returns the set of
+   * paths confirmed to be Holocron's own write echoes, or null to fall back to `reload()`.
+   */
+  private tryIncrementalUpdate(paths: string[], changedNotes: string[]): Set<string> | null {
+    if (paths.length === 0) return null;
+    const withTimes = this.settings.fileSort === "modified" || this.settings.fileSort === "created";
+    const stats = new Map<string, fs.Stats>();
+    for (const path of paths) {
+      const known =
+        this.index.hasPath(path) ||
+        this.attachmentLookup.has(path) ||
+        this.canvasLookup.has(path) ||
+        this.baseLookup.has(path);
+      if (!known) return null;
+      try {
+        const stat = fs.statSync(this.abs(path));
+        if (!stat.isFile()) return null;
+        stats.set(path, stat);
+      } catch {
+        return null;
+      }
+    }
+    const selfEchoes = new Set<string>();
+    for (const [path, stat] of stats) {
+      const own = this.ownWrites.get(path);
+      if (own && own.size === stat.size && own.mtimeMs === stat.mtimeMs) {
+        selfEchoes.add(path);
+        this.ownWrites.delete(path);
+      } else {
+        this.docStats.delete(path);
+      }
+    }
+    if (withTimes) {
+      let timeChanged = false;
+      for (const [path, stat] of stats) {
+        if (!P.isNote(path) && !P.isViewerFile(path)) continue;
+        if (updateTreeNodeTime(this.tree, path, stat.mtimeMs, stat.birthtimeMs || stat.ctimeMs)) timeChanged = true;
+      }
+      if (timeChanged) {
+        this.treeRevision++;
+        this.options.onTreeChange?.();
+        this.changed();
+      }
+    }
+    // Re-read notes unless this is confirmed to be Holocron's own write and the index already holds that text.
+    const reread = new Set<string>();
+    for (const path of changedNotes) {
+      const doc = this.documents.get(path);
+      if (selfEchoes.has(path) && doc && this.index.text(path) === doc.text) {
+        this.indexCache?.remember(path, this.abs(path), doc.text);
+        continue;
+      }
+      reread.add(path);
+    }
+    if (reread.size > 0) this.scheduleIndexSync(reread);
+    return selfEchoes;
   }
 
   /** The missing-file banner's "Discard Edits": drops the note without saving it. */
@@ -701,14 +770,22 @@ export class Vault {
 
   // MARK: Tags (UI-14, FOP-13)
 
+  private tagTreeCache: { revision: number; sort: TagSort; tree: TagNode[] } | null = null;
+
   /** The sidebar's tag tree, with each node's own count and its subtree's total. */
   tagTree(sort: TagSort): TagNode[] {
-    return buildTagTree(
+    const revision = this.index.tagsRevision;
+    if (this.tagTreeCache?.revision === revision && this.tagTreeCache.sort === sort) {
+      return this.tagTreeCache.tree;
+    }
+    const tree = buildTagTree(
       this.index.allTags(),
       sort,
       undefined,
       [...this.index.allNotes.values()].map((info) => info.tags),
     );
+    this.tagTreeCache = { revision, sort, tree };
+    return tree;
   }
 
   private get expandedTagsKey() {
@@ -845,10 +922,11 @@ export class Vault {
     this.liveIndexTimer = setTimeout(() => {
       this.liveIndexTimer = null;
       if (!this.index.hasPath(path)) return;
+      const beforeCompletion = this.index.completionRevision;
       if (this.index.update(path, text)) {
         this.indexRevision++;
         this.options.onIndexChange?.([{ path, text }], []);
-        this.sendVaultData();
+        if (this.index.completionRevision !== beforeCompletion) this.sendVaultData();
         this.changed();
       }
     }, this.options.liveIndexDelay ?? 300);
@@ -1084,7 +1162,13 @@ export class Vault {
     // The document's own path can change (rename); look it up at write time.
     document.onDidWrite = (previous, contents) => {
       const current = [...this.documents].find(([, candidate]) => candidate === document)?.[0] ?? path;
-      this.docStats.delete(current);
+      try {
+        const stat = fs.statSync(document.file);
+        this.docStats.set(current, { created: stat.birthtimeMs, modified: stat.mtimeMs });
+        this.ownWrites.set(current, { size: stat.size, mtimeMs: stat.mtimeMs });
+      } catch {
+        this.docStats.delete(current);
+      }
       this.recordVersion(current, previous, contents);
     };
   }
@@ -2600,18 +2684,6 @@ export class Vault {
     const wantTimes = needs.includes("times");
     const wantBacklinks = needs.includes("backlinks");
     const wantPreview = needs.includes("preview");
-    const backlinkCounts = new Map<string, number>();
-    if (wantBacklinks) {
-      for (const [source, info] of this.index.allNotes) {
-        const seen = new Set<string>();
-        for (const link of info.links) {
-          const target = this.index.resolver.resolve(link, source);
-          if (target === null || target === source || seen.has(target)) continue;
-          seen.add(target);
-          backlinkCounts.set(target, (backlinkCounts.get(target) ?? 0) + 1);
-        }
-      }
-    }
     const rows: BaseRow[] = [];
     for (const note of this.index.searchSnapshot()) {
       if (!matches(note)) continue;
@@ -2643,7 +2715,7 @@ export class Vault {
         ctime,
         tags: info?.tags ?? [],
         links: info ? new Set(info.links.map((link) => link.target.toLowerCase())).size : null,
-        backlinks: wantBacklinks ? (backlinkCounts.get(note.path) ?? 0) : null,
+        backlinks: wantBacklinks ? this.index.backlinkCount(note.path) : null,
         properties,
         preview: wantPreview ? bodyPreview(note.text, 6) : "",
       });
@@ -3375,9 +3447,9 @@ export class Vault {
 
   private propertySummaryCache: { revision: number; summary: PropertySummary[] } | null = null;
 
-  /** Every frontmatter key with counts, type and top values (IDX-07), worked out once per index revision. */
+  /** Every frontmatter key with counts, type and top values (IDX-07), worked out once per properties revision. */
   propertySummary(): PropertySummary[] {
-    const revision = this.index.revision;
+    const revision = this.index.propertiesRevision;
     if (this.propertySummaryCache?.revision !== revision) {
       const summary = this.index.allProperties().map(({ key, count, type, values }) => ({
         key,
@@ -3863,6 +3935,31 @@ function sameStringList(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
+}
+
+/** Updates one leaf's modified/created timestamps in `tree` and bubbles max times to ancestor folders. */
+function updateTreeNodeTime(nodes: TreeNode[], targetPath: string, modified: number, created: number): boolean {
+  for (const node of nodes) {
+    if (node.path === targetPath && !node.isDir) {
+      if (node.modified === modified && node.created === created) return false;
+      node.modified = modified;
+      node.created = created;
+      return true;
+    }
+    if (node.isDir && node.children && targetPath.startsWith(node.path + "/")) {
+      if (!updateTreeNodeTime(node.children, targetPath, modified, created)) return false;
+      let maxMod: number | undefined;
+      let maxCre: number | undefined;
+      for (const child of node.children) {
+        if (child.modified !== undefined && (maxMod === undefined || child.modified > maxMod)) maxMod = child.modified;
+        if (child.created !== undefined && (maxCre === undefined || child.created > maxCre)) maxCre = child.created;
+      }
+      node.modified = maxMod;
+      node.created = maxCre;
+      return true;
+    }
+  }
+  return false;
 }
 
 /** First `limit` lines of `text`, normalised to LF without splitting the whole string. */

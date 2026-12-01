@@ -9,16 +9,44 @@ import { syntaxTree } from "@codemirror/language";
 const blank = Decoration.line({ class: "cm-blank-line" });
 const KEEP = /^(FencedCode|CodeBlock|Frontmatter|HTMLBlock|CommentBlock)$/;
 
+const mathToggleCache = new WeakMap();
+
+/** Sorted 1-based line numbers of multi-line `$$` fences, cached per doc version. */
+function mathToggleLines(doc) {
+  let toggles = mathToggleCache.get(doc);
+  if (toggles) return toggles;
+  toggles = [];
+  for (let n = 1; n <= doc.lines; n++) {
+    const text = doc.line(n).text;
+    if (text.includes("$$") && /^\s{0,3}\$\$/.test(text) && !/\$\$.*\$\$/.test(text)) toggles.push(n);
+  }
+  mathToggleCache.set(doc, toggles);
+  return toggles;
+}
+
 /** Line numbers (1-based) of blank lines that separate paragraphs, among lines [first, last]. */
 export function spacingLines(doc, tree, first, last) {
   const lines = [];
-  let inMath = false;
-  // $$ blocks aren't in the syntax tree; track them from the top of the range.
-  for (let n = 1; n < first; n++) if (/^\s{0,3}\$\$/.test(doc.line(n).text) && !/\$\$.*\$\$/.test(doc.line(n).text)) inMath = !inMath;
+  const toggles = mathToggleLines(doc);
+  // Count toggles strictly before `first` in O(log M) instead of scanning lines 1..first on every scroll.
+  let toggleIndex = 0;
+  let lo = 0;
+  let hi = toggles.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (toggles[mid] < first) lo = mid + 1;
+    else hi = mid;
+  }
+  toggleIndex = lo;
+  let inMath = (toggleIndex & 1) === 1;
   for (let n = first; n <= last; n++) {
+    if (toggleIndex < toggles.length && toggles[toggleIndex] === n) {
+      inMath = !inMath;
+      toggleIndex++;
+    }
+    if (inMath) continue;
     const line = doc.line(n);
-    if (/^\s{0,3}\$\$/.test(line.text) && !/\$\$.*\$\$/.test(line.text)) inMath = !inMath;
-    if (line.text.trim() !== "" || inMath) continue;
+    if (line.text.trim() !== "") continue;
     let kept = false;
     for (let node = tree.resolveInner(line.from, 1); node; node = node.parent) {
       if (KEEP.test(node.name)) {

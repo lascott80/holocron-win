@@ -43,10 +43,57 @@ export function findComments(text) {
   return comments;
 }
 
-function buildComments(state) {
+/** Comment ranges in a CodeMirror Text without flattening the document to a string. */
+function findCommentsInDoc(doc) {
+  const comments = [];
+  let fence = null;
+  let open = null;
+  for (let n = 1; n <= doc.lines; n++) {
+    const lineObj = doc.line(n);
+    const line = lineObj.text;
+    const trimmed = line.trimStart();
+    if (open === null) {
+      if (fence) {
+        if (trimmed.startsWith(fence)) fence = null;
+        continue;
+      }
+      if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+        fence = trimmed.slice(0, 3);
+        continue;
+      }
+      if (!line.includes("%%")) continue;
+    } else if (!line.includes("%%")) {
+      continue;
+    }
+    const scan = line.includes("`") ? line.replace(/`[^`]*`/g, (code) => " ".repeat(code.length)) : line;
+    let index = 0;
+    while (index < scan.length) {
+      const next = scan.indexOf("%%", index);
+      if (next < 0) break;
+      if (open === null) {
+        open = lineObj.from + next;
+      } else {
+        comments.push({ from: open, to: lineObj.from + next + 2 });
+        open = null;
+      }
+      index = next + 2;
+    }
+  }
+  return comments;
+}
+
+function commentEditingKey(state, list) {
+  let key = "";
+  for (let i = 0; i < list.length; i++) {
+    if (isEditing(state, list[i].from, list[i].to)) key += i + ",";
+  }
+  return key;
+}
+
+function buildComments(state, list) {
   const { doc } = state;
   const decorations = [];
-  for (const comment of findComments(doc.toString())) {
+  for (const comment of list) {
     if (isEditing(state, comment.from, comment.to)) {
       decorations.push(Decoration.mark({ class: "cm-comment" }).range(comment.from, comment.to));
       continue;
@@ -65,11 +112,19 @@ function buildComments(state) {
 }
 
 const commentDecorations = StateField.define({
-  create: buildComments,
-  update(value, transaction) {
-    return transaction.docChanged || transaction.selection || focusChanged(transaction) ? buildComments(transaction.state) : value;
+  create(state) {
+    const list = findCommentsInDoc(state.doc);
+    return { list, editing: commentEditingKey(state, list), decorations: buildComments(state, list) };
   },
-  provide: (field) => EditorView.decorations.from(field),
+  update(value, transaction) {
+    if (!transaction.docChanged && !transaction.selection && !focusChanged(transaction)) return value;
+    const list = transaction.docChanged ? findCommentsInDoc(transaction.state.doc) : value.list;
+    if (!transaction.docChanged && list.length === 0) return value;
+    const editing = commentEditingKey(transaction.state, list);
+    if (!transaction.docChanged && editing === value.editing) return value;
+    return { list, editing, decorations: buildComments(transaction.state, list) };
+  },
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
 
 export const comments = [focusTracking, commentDecorations];

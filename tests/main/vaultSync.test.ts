@@ -3,7 +3,7 @@
 // banner (REQUIREMENTS §14.2, §19 bug #1).
 
 import fs from "node:fs";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Vault } from "../../src/main/vault";
 import { TempVault, recordingEditor, sleep, waitFor } from "./helpers";
 
@@ -216,5 +216,21 @@ describe("Conflicts through the vault", () => {
     expect(vault.view().conflict?.canMerge).toBe(true);
     vault.resolveConflict("merge");
     expect(temp.read("A.md")).toBe("ONE\ntwo\nTHREE\n");
+  });
+
+  it("skips full vault rescan on incremental in-place watcher updates", async () => {
+    temp.write("Kyber.md", "Original\n");
+    const vault = temp.open({ saveDelay: 60_000 });
+    await vault.indexingFinished();
+    vault.open("Kyber.md");
+    changeOnDisk("Kyber.md", "Updated outside\n");
+    const readdirSpy = vi.spyOn(fs, "readdirSync");
+    try {
+      vault.handleDiskChanges(["Kyber.md"], true);
+      expect(readdirSpy).not.toHaveBeenCalled();
+      expect(vault.document?.text).toBe("Updated outside\n");
+    } finally {
+      readdirSpy.mockRestore();
+    }
   });
 });

@@ -470,9 +470,10 @@ function createEditor(parent, pane = "main") {
       resolveEmbed(id, result);
     },
 
-    /** The index changed: query blocks run again, 500 ms after the last change (§9.5). */
+    /** The index changed: query blocks run again (500 ms after last change) and active embeds refresh. */
     indexChanged() {
       queryIndexChanged();
+      invalidateEmbeds();
     },
 
     /** How ```base blocks are drawn: `mountBase(element, source)` mounts the app's Base view, returning an unmount function. */

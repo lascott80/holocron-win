@@ -169,10 +169,8 @@ class TocWidget extends WidgetType {
   }
 }
 
-function buildToc(state) {
-  const { doc } = state;
-  let headings = null;
-  const decorations = [];
+function findTocLines(doc) {
+  const lines = [];
   let fence = null;
   for (let n = 1; n <= doc.lines; n++) {
     const line = doc.line(n);
@@ -185,19 +183,44 @@ function buildToc(state) {
       fence = marker[1];
       continue;
     }
-    if (!TOC_LINE.test(line.text) || isEditing(state, line.from, line.to)) continue;
-    headings ??= noteHeadings(doc);
+    if (TOC_LINE.test(line.text)) lines.push({ from: line.from, to: line.to });
+  }
+  return lines;
+}
+
+function tocEditingKey(state, tocLines) {
+  let key = "";
+  for (let i = 0; i < tocLines.length; i++) {
+    if (isEditing(state, tocLines[i].from, tocLines[i].to)) key += i + ",";
+  }
+  return key;
+}
+
+function buildToc(state, tocLines, headings) {
+  const decorations = [];
+  for (const line of tocLines) {
+    if (isEditing(state, line.from, line.to)) continue;
     decorations.push(Decoration.replace({ widget: new TocWidget(headings), block: true }).range(line.from, line.to));
   }
   return Decoration.set(decorations);
 }
 
 const tocField = StateField.define({
-  create: buildToc,
-  update(value, transaction) {
-    return transaction.docChanged || transaction.selection || focusChanged(transaction) ? buildToc(transaction.state) : value;
+  create(state) {
+    const tocLines = findTocLines(state.doc);
+    const headings = tocLines.length ? noteHeadings(state.doc) : [];
+    return { tocLines, headings, editing: tocEditingKey(state, tocLines), decorations: buildToc(state, tocLines, headings) };
   },
-  provide: (field) => EditorView.decorations.from(field),
+  update(value, transaction) {
+    if (!transaction.docChanged && !transaction.selection && !focusChanged(transaction)) return value;
+    const tocLines = transaction.docChanged ? findTocLines(transaction.state.doc) : value.tocLines;
+    if (!transaction.docChanged && tocLines.length === 0) return value;
+    const editing = tocEditingKey(transaction.state, tocLines);
+    if (!transaction.docChanged && editing === value.editing) return value;
+    const headings = transaction.docChanged ? (tocLines.length ? noteHeadings(transaction.state.doc) : []) : value.headings;
+    return { tocLines, headings, editing, decorations: buildToc(transaction.state, tocLines, headings) };
+  },
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
 
 const theme = EditorView.baseTheme({

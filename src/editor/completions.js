@@ -8,6 +8,8 @@ import { frontmatterRange, setPropertySuggestions } from "./properties.js";
 import { slashCompletions } from "./slashMenu.js";
 
 let vault = { notes: [], attachments: [], tags: [], properties: [] };
+let knownNames = new Set();
+let attachmentOptions = [];
 
 /**
  * notes: [{ path, title, aliases, headings: [{ text, level }], recent }]
@@ -24,8 +26,28 @@ export function setVaultData(data) {
   setPropertySuggestions(vault.properties);
   // Note names that appear more than once need their path to be unambiguous.
   const counts = new Map();
-  for (const note of vault.notes) counts.set(note.title.toLowerCase(), (counts.get(note.title.toLowerCase()) ?? 0) + 1);
+  const names = new Set();
+  for (const note of vault.notes) {
+    const lowerTitle = note.title.toLowerCase();
+    counts.set(lowerTitle, (counts.get(lowerTitle) ?? 0) + 1);
+    names.add(lowerTitle);
+    names.add(withoutExtension(note.path).toLowerCase());
+    for (const alias of note.aliases ?? []) names.add(alias.toLowerCase());
+  }
   for (const note of vault.notes) note.ambiguous = counts.get(note.title.toLowerCase()) > 1;
+  knownNames = names;
+
+  // Precompute attachment filename uniqueness & options in O(A) instead of O(A^2) per keystroke.
+  const attachmentCounts = new Map();
+  for (const path of vault.attachments) {
+    const name = path.split("/").pop().toLowerCase();
+    attachmentCounts.set(name, (attachmentCounts.get(name) ?? 0) + 1);
+  }
+  attachmentOptions = vault.attachments.map((path) => {
+    const name = path.split("/").pop();
+    const unique = attachmentCounts.get(name.toLowerCase()) === 1;
+    return { label: name, detail: folderOf(path), apply: applyLink(unique ? name : path) };
+  });
 }
 
 let currentNote = "";
@@ -122,16 +144,11 @@ export function linkCompletions(context) {
     }
   }
   if (isEmbed) {
-    for (const path of vault.attachments) {
-      const name = path.split("/").pop();
-      const unique = vault.attachments.filter((p) => p.split("/").pop().toLowerCase() === name.toLowerCase()).length === 1;
-      options.push({ label: name, detail: folderOf(path), apply: applyLink(unique ? name : path) });
-    }
+    for (const option of attachmentOptions) options.push(option);
   }
   // A link to a note that doesn't exist yet: clicking it later creates the note.
   const typed = query.trim();
-  const known = (name) => name.toLowerCase() === typed.toLowerCase();
-  if (typed && !isEmbed && !vault.notes.some((note) => known(note.title) || known(withoutExtension(note.path)) || (note.aliases ?? []).some(known))) {
+  if (typed && !isEmbed && !knownNames.has(typed.toLowerCase())) {
     options.push({ label: typed, displayLabel: `Create “${typed}”`, detail: "New note", boost: -99, apply: applyLink(typed) });
   }
   // No validFor: the "Create" entry follows what's typed, so the list is rebuilt per keystroke.

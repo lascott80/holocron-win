@@ -269,9 +269,17 @@ class MermaidWidget extends WidgetType {
   }
 }
 
-function build(state, theme) {
+function editingKey(state, blocks) {
+  let key = "";
+  for (let i = 0; i < blocks.length; i++) {
+    if (isEditing(state, blocks[i].from, blocks[i].to)) key += i + ",";
+  }
+  return key;
+}
+
+function build(state, blocks, theme) {
   const decorations = [];
-  for (const block of findMermaidBlocks(state.doc)) {
+  for (const block of blocks) {
     if (!block.code.trim() || isEditing(state, block.from, block.to)) continue;
     decorations.push(Decoration.replace({ widget: new MermaidWidget(block, theme), block: true }).range(block.from, block.to));
   }
@@ -279,12 +287,21 @@ function build(state, theme) {
 }
 
 const mermaidField = StateField.define({
-  create: (state) => ({ theme: currentTheme(), decorations: build(state, currentTheme()) }),
+  create(state) {
+    const theme = currentTheme();
+    const blocks = findMermaidBlocks(state.doc);
+    return { theme, blocks, editing: editingKey(state, blocks), decorations: build(state, blocks, theme) };
+  },
   update(value, transaction) {
     let theme = value.theme;
     for (const effect of transaction.effects) if (effect.is(setMermaidTheme)) theme = effect.value;
-    if (theme === value.theme && !transaction.docChanged && !transaction.selection && !focusChanged(transaction)) return value;
-    return { theme, decorations: build(transaction.state, theme) };
+    const themeChanged = theme !== value.theme;
+    if (!themeChanged && !transaction.docChanged && !transaction.selection && !focusChanged(transaction)) return value;
+    const blocks = transaction.docChanged ? findMermaidBlocks(transaction.state.doc) : value.blocks;
+    if (!transaction.docChanged && !themeChanged && blocks.length === 0) return value;
+    const editing = editingKey(transaction.state, blocks);
+    if (!transaction.docChanged && !themeChanged && editing === value.editing) return value;
+    return { theme, blocks, editing, decorations: build(transaction.state, blocks, theme) };
   },
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });

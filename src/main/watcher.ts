@@ -9,13 +9,14 @@ import { isHidden } from "@core/paths";
 
 export class VaultWatcher {
   private subscription: watcher.AsyncSubscription | null = null;
-  private pending = new Set<string>();
+  /** Pending vault paths → whether every event for this path in the batch was an in-place update. */
+  private pending = new Map<string, boolean>();
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
 
   constructor(
     private readonly root: string,
-    private readonly onChange: (paths: string[]) => void,
+    private readonly onChange: (paths: string[], updatesOnly?: boolean) => void,
     private readonly latency = 200,
   ) {}
 
@@ -26,7 +27,11 @@ export class VaultWatcher {
         if (error || this.stopped) return;
         for (const event of events) {
           const relative = this.relativePath(event.path);
-          if (relative !== null && !isHidden(relative)) this.pending.add(relative);
+          if (relative !== null && !isHidden(relative)) {
+            const isUpdate = event.type === "update" && relative !== "";
+            const prev = this.pending.get(relative);
+            this.pending.set(relative, prev === undefined ? isUpdate : prev && isUpdate);
+          }
         }
         if (this.pending.size) this.timer ??= setTimeout(() => this.deliver(), this.latency);
       },
@@ -49,9 +54,10 @@ export class VaultWatcher {
 
   private deliver() {
     this.timer = null;
-    const paths = [...this.pending];
+    const paths = [...this.pending.keys()];
+    const updatesOnly = paths.length > 0 && [...this.pending.values()].every(Boolean);
     this.pending.clear();
-    if (paths.length && !this.stopped) this.onChange(paths);
+    if (paths.length && !this.stopped) this.onChange(paths, updatesOnly);
   }
 
   /** The vault path for an event path; "" for the root itself, null if outside. */

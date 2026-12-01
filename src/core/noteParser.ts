@@ -139,7 +139,10 @@ export function parse(text: string): NoteInfo {
     info.tags.push(trimmed);
   };
 
-  const lines = text.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].endsWith("\r")) lines[i] = lines[i].slice(0, -1);
+  }
   let index = 0;
 
   // Frontmatter
@@ -152,9 +155,18 @@ export function parse(text: string): NoteInfo {
     }
     if (end < lines.length) {
       const yaml = lines.slice(1, end);
-      for (const tag of [...frontmatterList("tags", yaml), ...frontmatterList("tag", yaml)]) addTag(tag);
-      info.aliases = [...frontmatterList("aliases", yaml), ...frontmatterList("alias", yaml)];
       info.properties = frontmatterProperties(yaml);
+      if (info.properties.length > 0) {
+        const keys = new Set(info.properties.map((p) => p.key.toLowerCase()));
+        if (keys.has("tags")) for (const tag of frontmatterList("tags", yaml)) addTag(tag);
+        if (keys.has("tag")) for (const tag of frontmatterList("tag", yaml)) addTag(tag);
+        if (keys.has("aliases") || keys.has("alias")) {
+          info.aliases = [
+            ...(keys.has("aliases") ? frontmatterList("aliases", yaml) : []),
+            ...(keys.has("alias") ? frontmatterList("alias", yaml) : []),
+          ];
+        }
+      }
       index = end + 1;
     }
   }
@@ -176,41 +188,71 @@ export function parse(text: string): NoteInfo {
       continue;
     }
 
-    info.wordCount += line.split(/\s+/u).filter((word) => word !== "").length;
+    if (line.length === 0) continue;
+    info.wordCount += countWords(line);
     const content = removingInlineCode(line);
 
-    const heading = parseHeading(content, lineNumber);
-    if (heading) info.headings.push(heading);
-
-    const task = TASK_PATTERN.exec(line);
-    if (task) {
-      const status = task[2];
-      info.tasks.push({ line: lineNumber, text: trimWhitespace(task[3]), status, done: status === "x" || status === "X", indent: /^\s*/.exec(line)![0].length });
+    if (content.charCodeAt(0) === 35 /* # */) {
+      const heading = parseHeading(content, lineNumber);
+      if (heading) info.headings.push(heading);
     }
 
-    const context = trimWhitespace(line);
-    for (const match of content.matchAll(wikiLinkPattern)) {
-      const target = trimWhitespace(match[1]);
-      if (target !== "" || match[2] !== undefined) {
-        info.links.push({ target: target + (match[2] ?? ""), kind: "wiki", line: lineNumber, context });
+    if (line.includes("[") && line.includes("]")) {
+      const task = TASK_PATTERN.exec(line);
+      if (task) {
+        const status = task[2];
+        info.tasks.push({ line: lineNumber, text: trimWhitespace(task[3]), status, done: status === "x" || status === "X", indent: /^\s*/.exec(line)![0].length });
       }
     }
-    for (const match of content.matchAll(markdownLinkPattern)) {
-      if (match[1] !== "") continue;
-      const destination = match[2] ?? match[3] ?? "";
-      if (destination.includes(":")) continue;
-      const decoded = percentDecode(destination);
-      if (decoded === null || !isNote(decoded.split("#")[0])) continue;
-      info.links.push({ target: decoded, kind: "markdown", line: lineNumber, context });
+
+    let context: string | null = null;
+    if (content.includes("[[")) {
+      for (const match of content.matchAll(wikiLinkPattern)) {
+        const target = trimWhitespace(match[1]);
+        if (target !== "" || match[2] !== undefined) {
+          context ??= trimWhitespace(line);
+          info.links.push({ target: target + (match[2] ?? ""), kind: "wiki", line: lineNumber, context });
+        }
+      }
+    }
+    if (content.includes("](")) {
+      for (const match of content.matchAll(markdownLinkPattern)) {
+        if (match[1] !== "") continue;
+        const destination = match[2] ?? match[3] ?? "";
+        if (destination.includes(":")) continue;
+        const decoded = percentDecode(destination);
+        if (decoded === null || !isNote(decoded.split("#")[0])) continue;
+        context ??= trimWhitespace(line);
+        info.links.push({ target: decoded, kind: "markdown", line: lineNumber, context });
+      }
     }
     // Inside HTML tags (<span style="color: #e5534b">) a "#" is never a tag.
-    const outsideHtml = content.includes("<") ? content.replace(/<[A-Za-z\/][^<>]*>/g, (tag) => " ".repeat(tag.length)) : content;
-    for (const match of outsideHtml.matchAll(tagPattern)) {
-      const tag = match[2];
-      if (/[^\p{N}\/]/u.test(tag)) addTag(tag);
+    if (content.includes("#")) {
+      const outsideHtml = content.includes("<") ? content.replace(/<[A-Za-z\/][^<>]*>/g, (tag) => " ".repeat(tag.length)) : content;
+      for (const match of outsideHtml.matchAll(tagPattern)) {
+        const tag = match[2];
+        if (/[^\p{N}\/]/u.test(tag)) addTag(tag);
+      }
     }
   }
   return info;
+}
+
+/** Zero-allocation count of whitespace-separated tokens (matches `line.split(/\s+/u).filter(Boolean).length`). */
+function countWords(line: string): number {
+  let words = 0;
+  let inWord = false;
+  for (let i = 0; i < line.length; i++) {
+    const code = line.charCodeAt(i);
+    const space = code <= 32 ? code === 32 || (code >= 9 && code <= 13) : code >= 128 && /\s/u.test(line[i]);
+    if (space) {
+      inWord = false;
+    } else if (!inWord) {
+      inWord = true;
+      words++;
+    }
+  }
+  return words;
 }
 
 /** Percent-decodes, or null when the escapes aren't valid UTF-8 (like Swift's `removingPercentEncoding`). */

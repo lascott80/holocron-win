@@ -86,21 +86,39 @@ export interface SearchNote {
   properties: Property[];
 }
 
-/** Lines split at "\n" with a trailing "\r" removed, matching `parse`'s line numbers. */
-function textLines(text: string): string[] {
-  return text.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
-}
-
 export class VaultIndex {
   private notes = new Map<string, NoteInfo>();
   private texts = new Map<string, string>();
   private knownPaths = new Set<string>();
   private _resolver = new LinkResolver([]);
   private _revision = 0;
+  private _propertiesRevision = 0;
+  private _tagsRevision = 0;
+  private _completionRevision = 0;
+  /** Inverted backlinks: target path → source paths that link to it. */
+  private backlinkSources = new Map<string, Set<string>>();
+  /** Outgoing resolved targets per source, for O(links) incremental updates. */
+  private outgoingTargets = new Map<string, Set<string>>();
+  private backlinksDirty = false;
 
   /** Bumped on every change, so observers can check cheaply. */
   get revision(): number {
     return this._revision;
+  }
+
+  /** Bumped only when frontmatter properties change across the vault. */
+  get propertiesRevision(): number {
+    return this._propertiesRevision;
+  }
+
+  /** Bumped only when tags change across the vault. */
+  get tagsRevision(): number {
+    return this._tagsRevision;
+  }
+
+  /** Bumped when paths, aliases, headings, tags or properties change (autocomplete data). */
+  get completionRevision(): number {
+    return this._completionRevision;
   }
 
   get resolver(): LinkResolver {
@@ -119,17 +137,26 @@ export class VaultIndex {
    * notes. Returns the paths not indexed yet, whose text should be read
    * and passed to `update`.
    */
-  setPaths(paths: Iterable<string>): string[] {
+  setPaths(paths: Iterable<string>, resolver?: LinkResolver): string[] {
     const all = [...paths];
-    this._resolver = new LinkResolver(all);
+    this._resolver = resolver ?? new LinkResolver(all);
     this.knownPaths = new Set(all);
+    let propsChanged = false;
+    let tagsChanged = false;
     for (const path of [...this.notes.keys()]) {
       if (!this.knownPaths.has(path)) {
+        const old = this.notes.get(path);
+        if (old?.properties.length) propsChanged = true;
+        if (old?.tags.length) tagsChanged = true;
         this.notes.delete(path);
         this.texts.delete(path);
       }
     }
+    this.backlinksDirty = true;
     this._revision++;
+    this._completionRevision++;
+    if (propsChanged) this._propertiesRevision++;
+    if (tagsChanged) this._tagsRevision++;
     return all.filter((path) => !this.notes.has(path));
   }
 
@@ -141,10 +168,68 @@ export class VaultIndex {
   /** Re-parses a note from its text. Returns false when the text is unchanged. */
   update(path: string, text: string): boolean {
     if (this.texts.get(path) === text) return false;
+    const prev = this.notes.get(path);
+    const next = parse(text);
     this.texts.set(path, text);
-    this.notes.set(path, parse(text));
+    this.notes.set(path, next);
+    if (!this.backlinksDirty) this.updateBacklinksFor(path, next);
     this._revision++;
+    const propsChanged = !sameProperties(prev?.properties, next.properties);
+    const tagsChanged = !sameStrings(prev?.tags, next.tags);
+    if (propsChanged) this._propertiesRevision++;
+    if (tagsChanged) this._tagsRevision++;
+    if (propsChanged || tagsChanged || !sameStrings(prev?.aliases, next.aliases) || !sameHeadings(prev?.headings, next.headings)) {
+      this._completionRevision++;
+    }
     return true;
+  }
+
+  private ensureBacklinks() {
+    if (!this.backlinksDirty) return;
+    this.backlinkSources.clear();
+    this.outgoingTargets.clear();
+    for (const [source, info] of this.notes) this.indexBacklinksFor(source, info);
+    this.backlinksDirty = false;
+  }
+
+  private indexBacklinksFor(source: string, info: NoteInfo) {
+    if (info.links.length === 0) return;
+    let targets: Set<string> | undefined;
+    for (const link of info.links) {
+      const target = this._resolver.resolve(link, source);
+      if (target === null || target === source) continue;
+      if (!targets) targets = new Set();
+      if (targets.has(target)) continue;
+      targets.add(target);
+      let sources = this.backlinkSources.get(target);
+      if (!sources) {
+        sources = new Set();
+        this.backlinkSources.set(target, sources);
+      }
+      sources.add(source);
+    }
+    if (targets) this.outgoingTargets.set(source, targets);
+  }
+
+  private updateBacklinksFor(source: string, info: NoteInfo) {
+    const oldTargets = this.outgoingTargets.get(source);
+    if (oldTargets) {
+      for (const target of oldTargets) {
+        const sources = this.backlinkSources.get(target);
+        if (sources) {
+          sources.delete(source);
+          if (sources.size === 0) this.backlinkSources.delete(target);
+        }
+      }
+      this.outgoingTargets.delete(source);
+    }
+    this.indexBacklinksFor(source, info);
+  }
+
+  /** Number of other notes linking to `path`, in O(1) via the inverted index. */
+  backlinkCount(path: string): number {
+    this.ensureBacklinks();
+    return this.backlinkSources.get(path)?.size ?? 0;
   }
 
   // MARK: - Queries
@@ -171,9 +256,13 @@ export class VaultIndex {
 
   /** Notes that link to `path`, by title. */
   backlinks(path: string): Backlink[] {
+    this.ensureBacklinks();
+    const sources = this.backlinkSources.get(path);
+    if (!sources || sources.size === 0) return [];
     const result: Backlink[] = [];
-    for (const [source, info] of this.notes) {
-      if (source === path) continue;
+    for (const source of sources) {
+      const info = this.notes.get(source);
+      if (!info) continue;
       const contexts: string[] = [];
       const lines: number[] = [];
       for (const link of info.links) {
@@ -188,25 +277,46 @@ export class VaultIndex {
 
   /** Notes that mention `path`'s name (or an alias) in plain text without linking to it. */
   unlinkedMentions(path: string, limit = 50): Mention[] {
-    const names = [VaultIndex.title(path), ...(this.notes.get(path)?.aliases ?? [])].filter(
-      (name) => [...name].length >= 3,
-    );
-    if (names.length === 0) return [];
+    const needles = [VaultIndex.title(path), ...(this.notes.get(path)?.aliases ?? [])]
+      .filter((name) => [...name].length >= 3)
+      .map(fold)
+      .filter((needle) => needle !== "");
+    if (needles.length === 0) return [];
 
     const result: Mention[] = [];
     for (const [source, text] of this.texts) {
       if (source === path) continue;
-      const linkedLines = new Set(
-        (this.notes.get(source)?.links ?? [])
-          .filter((link) => this._resolver.resolve(link, source) === path)
-          .map((link) => link.line),
-      );
-      const lines = textLines(text);
-      for (let index = 0; index < lines.length; index++) {
-        const line = lines[index];
-        if (linkedLines.has(index + 1) || !names.some((name) => VaultIndex.containsWord(name, line))) continue;
-        result.push({ source, title: VaultIndex.title(source), context: trimWhitespace(line), line: index + 1 });
-        break;
+      // Fast whole-note screen before resolving links or scanning lines.
+      const foldedAll = fold(text);
+      if (!needles.some((needle) => foldedAll.includes(needle))) continue;
+
+      let linkedLines: Set<number> | null = null;
+      const links = this.notes.get(source)?.links;
+      if (links?.length) {
+        for (const link of links) {
+          if (this._resolver.resolve(link, source) === path) {
+            linkedLines ??= new Set();
+            linkedLines.add(link.line);
+          }
+        }
+      }
+      let start = 0;
+      let lineNumber = 0;
+      while (start <= text.length) {
+        const nl = text.indexOf("\n", start);
+        const rawEnd = nl < 0 ? text.length : nl;
+        const end = rawEnd > start && text.charCodeAt(rawEnd - 1) === 13 ? rawEnd - 1 : rawEnd;
+        lineNumber++;
+        if (!linkedLines?.has(lineNumber)) {
+          const line = text.slice(start, end);
+          const foldedLine = fold(line);
+          if (needles.some((needle) => containsFoldedWord(needle, foldedLine))) {
+            result.push({ source, title: VaultIndex.title(source), context: trimWhitespace(line), line: lineNumber });
+            break;
+          }
+        }
+        if (nl < 0) break;
+        start = nl + 1;
       }
       if (result.length >= limit) break;
     }
@@ -343,19 +453,23 @@ export class VaultIndex {
   static containsWord(word: string, line: string): boolean {
     const needle = fold(word);
     if (needle === "") return false;
-    const haystack = fold(line);
-    for (let found = haystack.indexOf(needle); found >= 0; found = haystack.indexOf(needle, found + 1)) {
-      if (isBoundary(codePointBefore(haystack, found)) && isBoundary(haystack.codePointAt(found + needle.length))) {
-        return true;
-      }
-    }
-    return false;
+    return containsFoldedWord(needle, fold(line));
   }
+}
+
+function containsFoldedWord(needle: string, haystack: string): boolean {
+  for (let found = haystack.indexOf(needle); found >= 0; found = haystack.indexOf(needle, found + 1)) {
+    if (isBoundary(codePointBefore(haystack, found)) && isBoundary(haystack.codePointAt(found + needle.length))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const NUMBER = /^-?\d+(\.\d+)?$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DATETIME = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}$/;
+const NON_ASCII = /[^\x00-\x7f]/;
 
 /** The type one note's value suggests for its key, or null when it's empty and says nothing. */
 function propertyType(property: { values: string[]; list?: boolean }): PropertyType | null {
@@ -369,8 +483,9 @@ function propertyType(property: { values: string[]; list?: boolean }): PropertyT
   return "text";
 }
 
-/** Lowercased with accents removed: "Ébène" → "ebene". */
+/** Lowercased with accents removed: "Ébène" → "ebene". Fast-paths pure ASCII. */
 function fold(text: string): string {
+  if (!NON_ASCII.test(text)) return text.toLowerCase();
   return text.normalize("NFD").toLowerCase().replace(/\p{M}/gu, "");
 }
 
@@ -385,5 +500,29 @@ function codePointBefore(text: string, index: number): number | undefined {
 }
 
 function isBoundary(codePoint: number | undefined): boolean {
-  return codePoint === undefined || !/[\p{L}\p{N}]/u.test(String.fromCodePoint(codePoint));
+  if (codePoint === undefined) return true;
+  if (codePoint < 128) {
+    return !((codePoint >= 48 && codePoint <= 57) || (codePoint >= 65 && codePoint <= 90) || (codePoint >= 97 && codePoint <= 122));
+  }
+  return !/[\p{L}\p{N}]/u.test(String.fromCodePoint(codePoint));
+}
+
+function sameStrings(a: readonly string[] | undefined, b: readonly string[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function sameHeadings(a: readonly { level: number; text: string }[] | undefined, b: readonly { level: number; text: string }[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i].level !== b[i].level || a[i].text !== b[i].text) return false;
+  return true;
+}
+
+function sameProperties(a: readonly Property[] | undefined, b: readonly Property[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].key !== b[i].key || Boolean(a[i].list) !== Boolean(b[i].list) || !sameStrings(a[i].values, b[i].values)) return false;
+  }
+  return true;
 }

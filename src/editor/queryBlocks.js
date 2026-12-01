@@ -66,11 +66,18 @@ export function configureQueryBlocks(options) {
   config = { ...config, ...options };
 }
 
-/** Results by query text; `revision` tells widgets a newer answer may exist. */
+/** Results by query text (bounded LRU); `revision` tells widgets a newer answer may exist. */
+const MAX_QUERY_CACHE = 50;
 const results = new Map();
 let revision = 0;
 const views = new Set();
 const refresh = StateEffect.define();
+
+function cacheResult(query, value) {
+  results.delete(query);
+  results.set(query, value);
+  if (results.size > MAX_QUERY_CACHE) results.delete(results.keys().next().value);
+}
 
 function refreshAll() {
   for (const view of views) view.dispatch({ effects: refresh.of(null) });
@@ -80,13 +87,13 @@ function run(query) {
   if (!config.runQuery) return;
   const entry = results.get(query);
   if (entry?.pending) return;
-  results.set(query, { ...(entry ?? {}), pending: true });
+  cacheResult(query, { ...(entry ?? {}), pending: true });
   Promise.resolve(config.runQuery(query))
     .then((result) => {
-      results.set(query, { result: result ?? { hits: [], total: 0, truncated: false, error: "No results" }, pending: false });
+      cacheResult(query, { result: result ?? { hits: [], total: 0, truncated: false, error: "No results" }, pending: false });
     })
     .catch((error) => {
-      results.set(query, { result: { hits: [], total: 0, truncated: false, error: String(error?.message ?? error) }, pending: false });
+      cacheResult(query, { result: { hits: [], total: 0, truncated: false, error: String(error?.message ?? error) }, pending: false });
     })
     .then(() => {
       revision++;
@@ -232,13 +239,20 @@ class BaseWidget extends WidgetType {
   }
 }
 
-function build(state) {
+function queryEditingKey(state, queries, bases) {
+  let key = "";
+  for (let i = 0; i < queries.length; i++) if (isEditing(state, queries[i].from, queries[i].to)) key += "q" + i + ",";
+  for (let i = 0; i < bases.length; i++) if (isEditing(state, bases[i].from, bases[i].to)) key += "b" + i + ",";
+  return key;
+}
+
+function build(state, queries, bases) {
   const decorations = [];
-  for (const block of findFencedBlocks(state.doc, "query")) {
+  for (const block of queries) {
     if (isEditing(state, block.from, block.to)) continue;
     decorations.push(Decoration.replace({ widget: new QueryWidget(block), block: true }).range(block.from, block.to));
   }
-  for (const block of findFencedBlocks(state.doc, "base")) {
+  for (const block of bases) {
     if (isEditing(state, block.from, block.to)) continue;
     decorations.push(Decoration.replace({ widget: new BaseWidget(block), block: true }).range(block.from, block.to));
   }
@@ -246,13 +260,22 @@ function build(state) {
 }
 
 const field = StateField.define({
-  create: build,
+  create(state) {
+    const queries = findFencedBlocks(state.doc, "query");
+    const bases = findFencedBlocks(state.doc, "base");
+    return { queries, bases, editing: queryEditingKey(state, queries, bases), decorations: build(state, queries, bases) };
+  },
   update(value, transaction) {
     const refreshed = transaction.effects.some((effect) => effect.is(refresh));
     if (!refreshed && !transaction.docChanged && !transaction.selection && !focusChanged(transaction)) return value;
-    return build(transaction.state);
+    const queries = transaction.docChanged ? findFencedBlocks(transaction.state.doc, "query") : value.queries;
+    const bases = transaction.docChanged ? findFencedBlocks(transaction.state.doc, "base") : value.bases;
+    if (!transaction.docChanged && !refreshed && queries.length === 0 && bases.length === 0) return value;
+    const editing = queryEditingKey(transaction.state, queries, bases);
+    if (!transaction.docChanged && !refreshed && editing === value.editing) return value;
+    return { queries, bases, editing, decorations: build(transaction.state, queries, bases) };
   },
-  provide: (field) => EditorView.decorations.from(field),
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
 
 /** The editors showing blocks, so a new answer can refresh them. */

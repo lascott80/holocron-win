@@ -469,6 +469,11 @@ function pruneFoldCache(notes: readonly SearchNote[]): void {
   for (const path of noteFoldCache.keys()) if (!present.has(path)) noteFoldCache.delete(path);
 }
 
+/** Clears all cached folded texts (e.g., when closing or switching vaults). */
+export function clearFoldCache(): void {
+  noteFoldCache.clear();
+}
+
 // MARK: - Running
 
 export function runSearch(
@@ -506,13 +511,13 @@ export function runSearch(
     if (testRegex && lineRegex) {
       titleMatches = testRegex.test(title);
       if (!titleMatches && !testRegex.test(note.text)) continue;
-      ({ matchCount } = regexLines(note.text, lineRegex, 0));
+      matchCount = countRegexMatches(note.text, lineRegex);
     } else {
       context = new NoteContext(note, title, query.matchCase, false);
       if (!evaluate(expr!, context, context.whole, hits)) continue;
       titleMatches = hasTerm(expr!) && matchesTitle(expr!, context.title);
       // Filter-only queries (e.g. "tag:lore") and title-only matches list notes without lines.
-      matchCount = hits.length === 0 ? 0 : groupByLine(note.text, context.haystack, folding, hits, 0).matchCount;
+      matchCount = hits.length === 0 ? 0 : countMergedHits(hits);
     }
 
     outcome.totalMatches += matchCount;
@@ -539,9 +544,9 @@ export function runSearch(
 export function search(
   input: string,
   notes: readonly SearchNote[],
-  options: { matchCase?: boolean; useRegex?: boolean } = {},
+  options: { matchCase?: boolean; useRegex?: boolean; maxNotes?: number; maxLines?: number } = {},
 ): SearchOutcome {
-  return runSearch(parseQuery(input, options), notes);
+  return runSearch(parseQuery(input, options), notes, options.maxNotes, options.maxLines);
 }
 
 /**
@@ -710,15 +715,40 @@ function prepareNode(node: QueryNode, matchCase: boolean): QueryNode {
       return { kind: node.kind, value: node.value.toLowerCase() };
     case "property":
       return { kind: "property", key: node.key.toLowerCase(), value: node.value === null ? null : prepare(node.value) };
-    case "and":
+    case "and": {
+      const prepared = node.nodes.map((child) => prepareNode(child, matchCase));
+      // Evaluate cheap metadata filters before full-text terms and scoped searches.
+      if (prepared.length > 1) prepared.sort((a, b) => predicateCost(a) - predicateCost(b));
+      return { kind: "and", nodes: prepared };
+    }
     case "or":
-      return { kind: node.kind, nodes: node.nodes.map((child) => prepareNode(child, matchCase)) };
+      return { kind: "or", nodes: node.nodes.map((child) => prepareNode(child, matchCase)) };
     case "not":
       return { kind: "not", node: prepareNode(node.node, matchCase) };
     case "scope":
       return { kind: "scope", scope: node.scope, node: prepareNode(node.node, matchCase) };
     case "task":
       return { kind: "task", status: node.status, node: node.node ? prepareNode(node.node, matchCase) : null };
+  }
+}
+
+/** Rough cost rank so `"and"` runs cheap metadata filters before full-text scans. */
+function predicateCost(node: QueryNode): number {
+  switch (node.kind) {
+    case "path":
+    case "file":
+    case "tag":
+    case "property":
+      return 0;
+    case "not":
+      return predicateCost(node.node) === 0 ? 1 : 4;
+    case "term":
+    case "content":
+      return 2;
+    case "task":
+      return 3;
+    default:
+      return 4;
   }
 }
 
@@ -971,11 +1001,18 @@ function sectionsOf(text: string, lines: LineUnit[]): Region[] {
   const sections: Region[] = [];
   const first = headings[0]?.index ?? lines.length;
   if (first > 0) sections.push({ from: lines[0]!.from, to: lines[first - 1]!.to });
-  headings.forEach((heading, position) => {
-    const next = headings.slice(position + 1).find((other) => other.level <= heading.level);
-    const last = next ? lines[next.index - 1]! : lines[lines.length - 1]!;
-    sections.push({ from: lines[heading.index]!.from, to: last.to });
-  });
+  // Monotonic stack: finds each heading's next sibling/parent heading in O(H).
+  const nextEnd = new Array<number>(headings.length).fill(lines.length - 1);
+  const stack: number[] = [];
+  for (let i = 0; i < headings.length; i++) {
+    while (stack.length > 0 && headings[stack[stack.length - 1]!]!.level >= headings[i]!.level) {
+      nextEnd[stack.pop()!] = headings[i]!.index - 1;
+    }
+    stack.push(i);
+  }
+  for (let i = 0; i < headings.length; i++) {
+    sections.push({ from: lines[headings[i]!.index]!.from, to: lines[nextEnd[i]!]!.to });
+  }
   return sections;
 }
 
@@ -1099,6 +1136,33 @@ function compile(pattern: string, flags: string): RegExp {
   }
 }
 
+/** Counts merged non-overlapping hits without walking lines or building snippets (pass 1). */
+function countMergedHits(hits: readonly Hit[]): number {
+  if (hits.length <= 1) return hits.length;
+  // Fast path: single-term queries emit strictly ascending, non-overlapping hits.
+  let sortedDisjoint = true;
+  for (let i = 1; i < hits.length; i++) {
+    if (hits[i]!.start <= hits[i - 1]!.end) {
+      sortedDisjoint = false;
+      break;
+    }
+  }
+  if (sortedDisjoint) return hits.length;
+  const ordered = [...hits].sort((a, b) => a.start - b.start || a.end - b.end);
+  let count = 1;
+  let curEnd = ordered[0]!.end;
+  for (let i = 1; i < ordered.length; i++) {
+    const { start, end } = ordered[i]!;
+    if (start <= curEnd) {
+      if (end > curEnd) curEnd = end;
+    } else {
+      count++;
+      curEnd = end;
+    }
+  }
+  return count;
+}
+
 /**
  * Hits (spans of the folded `haystack`, in any order) grouped by line with
  * overlaps merged (e.g. "kyber" and "kyber crystal"). Folding keeps line
@@ -1155,6 +1219,27 @@ function splitLines(text: string): string[] {
   const lines = text.split(/\r\n|\r|\n/);
   if (lines[lines.length - 1] === "") lines.pop();
   return lines;
+}
+
+/** Counts non-empty regex matches per line without splitting the whole text (pass 1). */
+function countRegexMatches(text: string, regex: RegExp): number {
+  if (text.length === 0) return 0;
+  let matchCount = 0;
+  const cursor = new LineCursor(text);
+  for (;;) {
+    if (cursor.end > cursor.start) {
+      const line = text.slice(cursor.start, cursor.end);
+      regex.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = regex.exec(line)) !== null) {
+        if (match[0].length > 0) matchCount++;
+        else regex.lastIndex++;
+      }
+    }
+    if (cursor.atEnd) break;
+    cursor.advance();
+  }
+  return matchCount;
 }
 
 function regexLines(text: string, regex: RegExp, maxLines: number): { lines: LineMatch[]; matchCount: number } {

@@ -10,6 +10,7 @@ import { Channels, type AppState, type CaptureInfo, type CaptureResult, type Edi
 import { normalizeShortcut, sanitizeSettings, shortcutLabel, type CaptureTarget, type Settings } from "@shared/settings";
 import { resolveTheme, windowColors } from "@shared/themes";
 import { stem } from "@core/paths";
+import { clearFoldCache } from "@core/vaultSearch";
 import { FileStore } from "./store";
 import { createTrash, isInside, writeAtomic } from "./fsx";
 import { Vault } from "./vault";
@@ -263,7 +264,7 @@ export class HolocronApp {
     this.editor.vault = vault;
     for (const bridge of this.paneEditors.values()) bridge.vault = vault;
     this.rememberVault(vault.root);
-    this.watcher = new VaultWatcher(vault.root, (paths) => vault.handleDiskChanges(paths));
+    this.watcher = new VaultWatcher(vault.root, (paths, updatesOnly) => vault.handleDiskChanges(paths, updatesOnly));
     this.watcher.start().catch((error) => console.error("Watcher failed:", error));
     this.snippets = new SnippetManager(vault.root, this.store, () => this.pushState());
     this.window?.setTitle(`${vault.name} — Holocron`);
@@ -288,6 +289,7 @@ export class HolocronApp {
     }
     this.paneEditors.clear();
     this.search.clear();
+    clearFoldCache();
     this.window?.setTitle("Holocron");
     this.pushTree();
     this.pushState();

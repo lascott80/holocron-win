@@ -236,8 +236,15 @@ class MathWidget extends WidgetType {
   }
 }
 
-function buildBlocks(state) {
-  const blocks = findDisplayMath(state.doc);
+function mathEditingKey(state, blocks) {
+  let key = "";
+  for (let i = 0; i < blocks.length; i++) {
+    if (isEditing(state, blocks[i].from, blocks[i].to)) key += i + ",";
+  }
+  return key;
+}
+
+function buildBlocks(state, blocks = findDisplayMath(state.doc), editingKey = mathEditingKey(state, blocks)) {
   const decorations = [];
   const editing = [];
   for (const block of blocks) {
@@ -249,14 +256,18 @@ function buildBlocks(state) {
     // Inside a quote or callout the first line's ">" stays, so the block sits in the quote's lines.
     decorations.push(Decoration.replace({ widget, block: !block.quoted }).range(block.from, block.to));
   }
-  return { blocks, editing, decorations: Decoration.set(decorations, true) };
+  return { blocks, editing, editingKey, decorations: Decoration.set(decorations, true) };
 }
 
 const displayMathField = StateField.define({
-  create: buildBlocks,
+  create: (state) => buildBlocks(state),
   update(value, transaction) {
     if (!transaction.docChanged && !transaction.selection && !focusChanged(transaction)) return value;
-    return buildBlocks(transaction.state);
+    const blocks = transaction.docChanged ? findDisplayMath(transaction.state.doc) : value.blocks;
+    if (!transaction.docChanged && blocks.length === 0) return value;
+    const key = mathEditingKey(transaction.state, blocks);
+    if (!transaction.docChanged && key === value.editingKey) return value;
+    return buildBlocks(transaction.state, blocks, key);
   },
   provide: (field) => [
     EditorView.decorations.from(field, (value) => value.decorations),

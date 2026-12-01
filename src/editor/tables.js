@@ -98,7 +98,7 @@ class TableWidget extends WidgetType {
   constructor(table) {
     super();
     this.table = table;
-    this.key = JSON.stringify([table.header, table.rows, table.align].map((part) => JSON.stringify(part)));
+    this.key = JSON.stringify([table.header, table.rows, table.align]);
   }
   eq(other) {
     return other.key === this.key;
@@ -187,35 +187,56 @@ const stickyHeaders = ViewPlugin.fromClass(
   class {
     constructor(view) {
       this.view = view;
-      this.onScroll = () => this.place();
+      this.raf = 0;
+      this.onScroll = () => this.schedule();
       view.scrollDOM.addEventListener("scroll", this.onScroll, { passive: true });
     }
     update(update) {
-      if (update.docChanged || update.geometryChanged || update.viewportChanged) this.place();
+      if (update.docChanged || update.geometryChanged || update.viewportChanged) this.schedule();
+    }
+    schedule() {
+      if (this.raf) return;
+      this.raf = requestAnimationFrame(() => {
+        this.raf = 0;
+        this.place();
+      });
     }
     place() {
+      const heads = this.view.contentDOM.querySelectorAll(".cm-table-widget thead");
+      if (heads.length === 0) return;
+      // Batch all DOM geometry reads before any style/class writes to avoid layout thrashing.
       const top = this.view.scrollDOM.getBoundingClientRect().top;
-      // Below the heading trail when it's showing.
       const trail = this.view.dom.querySelector(".cm-heading-trail.is-shown");
       const limit = top + (trail ? trail.getBoundingClientRect().height : 0);
-      for (const head of this.view.contentDOM.querySelectorAll(".cm-table-widget thead")) {
-        const table = head.parentElement;
-        const box = table.getBoundingClientRect();
+      const shifts = [];
+      for (const head of heads) {
+        const box = head.parentElement.getBoundingClientRect();
         const height = head.getBoundingClientRect().height;
-        const shift = Math.max(0, Math.min(limit - box.top, box.height - height * 2));
+        shifts.push([head, Math.max(0, Math.min(limit - box.top, box.height - height * 2))]);
+      }
+      for (const [head, shift] of shifts) {
         head.style.transform = shift > 0 ? `translateY(${shift}px)` : "";
         head.classList.toggle("is-stuck", shift > 0);
       }
     }
     destroy() {
+      if (this.raf) cancelAnimationFrame(this.raf);
       this.view.scrollDOM.removeEventListener("scroll", this.onScroll);
     }
   },
 );
 
-function buildTables(state) {
+function tableEditingKey(state, tables) {
+  let key = "";
+  for (let i = 0; i < tables.length; i++) {
+    if (isEditing(state, tables[i].from, tables[i].to)) key += i + ",";
+  }
+  return key;
+}
+
+function buildTables(state, tables) {
   const decorations = [];
-  for (const table of findTables(state.doc)) {
+  for (const table of tables) {
     if (isEditing(state, table.from, table.to)) {
       for (let n = table.firstLine; n <= table.lastLine; n++) {
         decorations.push(Decoration.line({ class: "cm-table-raw" }).range(state.doc.line(n).from));
@@ -228,11 +249,19 @@ function buildTables(state) {
 }
 
 const tableDecorations = StateField.define({
-  create: buildTables,
-  update(value, transaction) {
-    return transaction.docChanged || transaction.selection || focusChanged(transaction) ? buildTables(transaction.state) : value;
+  create(state) {
+    const tables = findTables(state.doc);
+    return { tables, editing: tableEditingKey(state, tables), decorations: buildTables(state, tables) };
   },
-  provide: (field) => EditorView.decorations.from(field),
+  update(value, transaction) {
+    if (!transaction.docChanged && !transaction.selection && !focusChanged(transaction)) return value;
+    const tables = transaction.docChanged ? findTables(transaction.state.doc) : value.tables;
+    if (!transaction.docChanged && tables.length === 0) return value;
+    const editing = tableEditingKey(transaction.state, tables);
+    if (!transaction.docChanged && editing === value.editing) return value;
+    return { tables, editing, decorations: buildTables(transaction.state, tables) };
+  },
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
 
 const tableClicks = EditorView.domEventHandlers({

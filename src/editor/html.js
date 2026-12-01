@@ -13,7 +13,7 @@
 // usual link handling. Local images and media load via holocron-asset://.
 import DOMPurify from "dompurify";
 import { StateField } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { focusChanged, focusTracking, isEditing, setFocused } from "./focus.js";
 import { assetSource } from "./images.js";
@@ -462,10 +462,18 @@ export function inlineElement(html) {
 
 // ---------- Decorations ----------
 
-function build(state) {
+function htmlEditingKey(state, blocks) {
+  let key = "";
+  for (let i = 0; i < blocks.length; i++) {
+    if (isEditing(state, blocks[i].from, blocks[i].to)) key += i + ",";
+  }
+  return key;
+}
+
+function buildBlocks(state, blocks) {
   const { doc } = state;
   const decorations = [];
-  for (const block of findHtmlBlocks(state)) {
+  for (const block of blocks) {
     if (isEditing(state, block.from, block.to)) continue;
     if (block.invisible) {
       // Collapse the lines entirely (like %% comments); the last line of the
@@ -476,27 +484,64 @@ function build(state) {
     }
     decorations.push(Decoration.replace({ widget: new HtmlBlockWidget(block), block: true }).range(block.from, block.to));
   }
-  // Inline <!-- comments -->.
-  syntaxTree(state).iterate({
-    enter(node) {
-      if (node.name === "HTMLBlock" || node.name === "CommentBlock" || /^(FencedCode|CodeBlock|Frontmatter)$/.test(node.name)) return false;
-      if (node.name !== "Comment") return;
-      if (isEditing(state, node.from, node.to)) decorations.push(Decoration.mark({ class: "cm-comment" }).range(node.from, node.to));
-      else decorations.push(Decoration.replace({}).range(node.from, node.to));
-    },
-  });
   return Decoration.set(decorations, true);
 }
 
 const htmlField = StateField.define({
-  create: build,
-  update(value, transaction) {
-    if (!transaction.docChanged && !transaction.selection && !focusChanged(transaction)
-      && syntaxTree(transaction.startState) === syntaxTree(transaction.state)) return value;
-    return build(transaction.state);
+  create(state) {
+    const blocks = findHtmlBlocks(state);
+    return { blocks, editing: htmlEditingKey(state, blocks), decorations: buildBlocks(state, blocks) };
   },
-  provide: (field) => EditorView.decorations.from(field),
+  update(value, transaction) {
+    const treeChanged = syntaxTree(transaction.startState) !== syntaxTree(transaction.state);
+    if (!transaction.docChanged && !treeChanged && !transaction.selection && !focusChanged(transaction)) return value;
+    const blocks = transaction.docChanged || treeChanged ? findHtmlBlocks(transaction.state) : value.blocks;
+    if (!transaction.docChanged && !treeChanged && blocks.length === 0) return value;
+    const editing = htmlEditingKey(transaction.state, blocks);
+    if (!transaction.docChanged && !treeChanged && editing === value.editing) return value;
+    return { blocks, editing, decorations: buildBlocks(transaction.state, blocks) };
+  },
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
+
+/** Inline <!-- comments -->, scoped to the visible viewport instead of scanning the full tree. */
+function buildInlineComments(view) {
+  const { state } = view;
+  const decorations = [];
+  for (const { from, to } of view.visibleRanges) {
+    syntaxTree(state).iterate({
+      from,
+      to,
+      enter(node) {
+        if (node.name === "HTMLBlock" || node.name === "CommentBlock" || /^(FencedCode|CodeBlock|Frontmatter)$/.test(node.name)) return false;
+        if (node.name !== "Comment") return;
+        if (isEditing(state, node.from, node.to)) decorations.push(Decoration.mark({ class: "cm-comment" }).range(node.from, node.to));
+        else decorations.push(Decoration.replace({}).range(node.from, node.to));
+      },
+    });
+  }
+  return Decoration.set(decorations, true);
+}
+
+const inlineCommentPlugin = ViewPlugin.fromClass(
+  class {
+    constructor(view) {
+      this.decorations = buildInlineComments(view);
+    }
+    update(update) {
+      if (
+        update.docChanged ||
+        update.viewportChanged ||
+        update.selectionSet ||
+        update.focusChanged ||
+        syntaxTree(update.startState) !== syntaxTree(update.state)
+      ) {
+        this.decorations = buildInlineComments(update.view);
+      }
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+);
 
 const htmlClicks = EditorView.domEventHandlers({
   mousedown(event, view) {
@@ -574,4 +619,4 @@ const htmlTheme = EditorView.baseTheme({
 });
 
 /** HTML blocks and comments (inline tags are styled by livePreview). */
-export const htmlRendering = [focusTracking, htmlField, htmlClicks, htmlTheme];
+export const htmlRendering = [focusTracking, htmlField, inlineCommentPlugin, htmlClicks, htmlTheme];

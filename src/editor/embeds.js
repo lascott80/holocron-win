@@ -32,12 +32,19 @@ export function parseEmbed(inner) {
 
 let config = { request: () => {}, nestedExtensions: () => [], openLink: () => {}, currentNote: () => "" };
 
-/** Cache of embed content, keyed by "target|fromNote". */
+/** Bounded LRU cache of embed content, keyed by "target|fromNote". */
+const MAX_EMBED_CACHE = 50;
 const cache = new Map(); // key → { result, stale, requested }
 const waiting = new Map(); // request id → key
 let nextRequestId = 1;
 const views = new Set();
 const refresh = StateEffect.define();
+
+function cacheSet(key, entry) {
+  cache.delete(key);
+  cache.set(key, entry);
+  if (cache.size > MAX_EMBED_CACHE) cache.delete(cache.keys().next().value);
+}
 
 export function configureEmbeds(options) {
   config = { ...config, ...options };
@@ -57,22 +64,33 @@ export function resolveEmbed(id, result) {
   waiting.delete(id);
   const entry = cache.get(key);
   const changed = !entry || entry.result === undefined || JSON.stringify(entry.result) !== JSON.stringify(result);
-  cache.set(key, { result, stale: false, requested: false });
+  cacheSet(key, { result, stale: false, requested: false });
   if (changed) refreshAll();
 }
 
-/** Notes changed: fetch embeds again, keeping what's shown until the new text arrives. */
+/** Notes changed: re-fetch only embeds currently shown in open editors (or active hover listeners); drop stale idle entries. */
 export function invalidateEmbeds() {
-  for (const [key, entry] of cache) {
-    cache.set(key, { ...entry, stale: true });
-    request(key);
+  if (cache.size === 0) return;
+  const activeKeys = new Set();
+  for (const view of views) {
+    const field = view.state.field(embedField, false);
+    if (field?.keys) for (const key of field.keys) activeKeys.add(key);
+  }
+  const hasListeners = listeners.size > 0;
+  for (const [key, entry] of [...cache]) {
+    if (activeKeys.has(key) || hasListeners) {
+      cacheSet(key, { ...entry, stale: true });
+      request(key);
+    } else {
+      cache.delete(key);
+    }
   }
 }
 
 function request(key) {
   const entry = cache.get(key) ?? {};
   if (entry.requested) return;
-  cache.set(key, { ...entry, requested: true });
+  cacheSet(key, { ...entry, requested: true });
   const id = nextRequestId++;
   waiting.set(id, key);
   const [target, from] = key.split("|");
@@ -278,9 +296,10 @@ function noteTitle(id) {
 }
 
 function buildEmbeds(state) {
-  if (state.facet(embedDepth) > 0) return Decoration.none;
+  if (state.facet(embedDepth) > 0) return { decorations: Decoration.none, keys: new Set() };
   const from = config.currentNote();
   const widgets = [];
+  const keys = new Set();
   let self = null; // this note's text, for ![[#Heading]] / ![[#^id]]
   for (let n = 1; n <= state.doc.lines; n++) {
     const line = state.doc.line(n);
@@ -288,12 +307,13 @@ function buildEmbeds(state) {
     for (const embed of findEmbeds(line.text)) {
       if (inCode(state, line.from + embed.from)) continue;
       const key = `${embed.target}|${from}`;
-      if (!embed.target) self ??= { title: noteTitle(from), text: state.doc.toString() };
+      if (embed.target) keys.add(key);
+      else self ??= { title: noteTitle(from), text: state.doc.toString() };
       const widget = new EmbedWidget(embed.target, embed.heading, key, embed.target ? null : self);
       widgets.push(Decoration.widget({ widget, block: true, side: 2 }).range(line.to));
     }
   }
-  return Decoration.set(widgets, true);
+  return { decorations: Decoration.set(widgets, true), keys };
 }
 
 const embedField = StateField.define({
@@ -304,7 +324,7 @@ const embedField = StateField.define({
     }
     return value;
   },
-  provide: (field) => EditorView.decorations.from(field),
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
 
 const tracker = ViewPlugin.define((view) => {

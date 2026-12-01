@@ -311,7 +311,25 @@ export function withImageWidth(syntax, width) {
 // ---------- Light images (Settings › Images in dark themes › Invert light ones) ----------
 
 /** src → whether the image is mostly white or transparent (a screenshot or diagram), once worked out. */
+const MAX_LIGHT_CACHE = 200;
 const lightImages = new Map();
+let lightCanvas = null;
+let lightContext = null;
+
+function rememberLight(src, value) {
+  lightImages.delete(src);
+  lightImages.set(src, value);
+  if (lightImages.size > MAX_LIGHT_CACHE) lightImages.delete(lightImages.keys().next().value);
+}
+
+function sampleContext() {
+  if (!lightContext) {
+    lightCanvas = document.createElement("canvas");
+    lightCanvas.width = lightCanvas.height = 24;
+    lightContext = lightCanvas.getContext("2d", { willReadFrequently: true });
+  }
+  return lightContext;
+}
 
 /** Whether pixel data (RGBA) is mostly white or transparent: what glares on a dark background. */
 export function isMostlyLight(data) {
@@ -330,22 +348,33 @@ export function isMostlyLight(data) {
 
 async function classifyLight(img, src) {
   if (lightImages.has(src)) {
-    img.classList.toggle("cm-image-light", lightImages.get(src));
+    const cached = lightImages.get(src);
+    rememberLight(src, cached);
+    img.classList.toggle("cm-image-light", cached);
     return;
   }
+  const context = sampleContext();
+  if (!context) return;
   try {
-    const blob = await (await fetch(src)).blob();
-    const bitmap = await createImageBitmap(blob, { resizeWidth: 24, resizeHeight: 24, resizeQuality: "low" });
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 24;
-    const context = canvas.getContext("2d");
-    context.drawImage(bitmap, 0, 0, 24, 24);
-    bitmap.close?.();
+    // Draw directly from the already-decoded <img> (avoids re-fetching over holocron-asset://).
+    context.clearRect(0, 0, 24, 24);
+    context.drawImage(img, 0, 0, 24, 24);
     const light = isMostlyLight(context.getImageData(0, 0, 24, 24).data);
-    lightImages.set(src, light);
+    rememberLight(src, light);
     img.classList.toggle("cm-image-light", light);
   } catch {
-    lightImages.set(src, false); // remote images without CORS: leave them alone
+    try {
+      const blob = await (await fetch(src)).blob();
+      const bitmap = await createImageBitmap(blob, { resizeWidth: 24, resizeHeight: 24, resizeQuality: "low" });
+      context.clearRect(0, 0, 24, 24);
+      context.drawImage(bitmap, 0, 0, 24, 24);
+      bitmap.close?.();
+      const light = isMostlyLight(context.getImageData(0, 0, 24, 24).data);
+      rememberLight(src, light);
+      img.classList.toggle("cm-image-light", light);
+    } catch {
+      rememberLight(src, false); // remote images without CORS: leave them alone
+    }
   }
 }
 

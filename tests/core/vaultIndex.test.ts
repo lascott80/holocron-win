@@ -193,3 +193,31 @@ describe("VaultIndex.graph", () => {
     expect(edges.filter(([a]) => a === "Ideas.md")).toEqual([["Ideas.md", "missing:mustafar"]]);
   });
 });
+
+describe("VaultIndex incremental backlinks and granular revisions", () => {
+  test("updates inverted backlinks on edit and keeps metadata revisions stable on plain body edits", () => {
+    const index = build({
+      "A.md": "---\nstatus: open\ntags: [lore]\n---\n# Heading\nSee [[B]].\n",
+      "B.md": "Target note.\n",
+    });
+    expect(index.backlinkCount("B.md")).toBe(1);
+    const propsBefore = index.propertiesRevision;
+    const tagsBefore = index.tagsRevision;
+    const completionBefore = index.completionRevision;
+
+    // Plain body edit removes link to B without touching properties, tags, aliases or headings.
+    index.update("A.md", "---\nstatus: open\ntags: [lore]\n---\n# Heading\nNo links now.\n");
+    expect(index.backlinkCount("B.md")).toBe(0);
+    expect(index.backlinks("B.md")).toEqual([]);
+    expect(index.propertiesRevision).toBe(propsBefore);
+    expect(index.tagsRevision).toBe(tagsBefore);
+    expect(index.completionRevision).toBe(completionBefore);
+
+    // Changing a frontmatter property bumps propertiesRevision and completionRevision, not tagsRevision.
+    index.update("A.md", "---\nstatus: done\ntags: [lore]\n---\n# Heading\nSee [[B]] again.\n");
+    expect(index.backlinkCount("B.md")).toBe(1);
+    expect(index.propertiesRevision).toBe(propsBefore + 1);
+    expect(index.completionRevision).toBe(completionBefore + 1);
+    expect(index.tagsRevision).toBe(tagsBefore);
+  });
+});

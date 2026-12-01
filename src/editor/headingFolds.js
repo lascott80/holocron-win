@@ -40,6 +40,18 @@ export function allHeadings(doc) {
   return headings;
 }
 
+function hasNonWhitespace(doc, from, to) {
+  if (to <= from) return false;
+  const first = doc.lineAt(from);
+  const last = doc.lineAt(to);
+  if (first.number === last.number) return /\S/.test(first.text.slice(from - first.from, to - first.from));
+  if (/\S/.test(first.text.slice(from - first.from))) return true;
+  for (let n = first.number + 1; n < last.number; n++) {
+    if (/\S/.test(doc.line(n).text)) return true;
+  }
+  return /\S/.test(last.text.slice(0, to - last.from));
+}
+
 /**
  * Foldable heading sections, in document order:
  * { header (line start), from (line end), to, level, line }. The body runs
@@ -55,7 +67,7 @@ export function headingSections(doc) {
     let next = i + 1;
     while (next < headings.length && headings[next].level > heading.level) next++;
     const to = next < headings.length ? headings[next].header - 1 : doc.length;
-    if (to > heading.from && /\S/.test(doc.sliceString(heading.from, to))) sections.push({ ...heading, to });
+    if (to > heading.from && hasNonWhitespace(doc, heading.from, to)) sections.push({ ...heading, to });
   }
   return sections;
 }

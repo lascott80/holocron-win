@@ -10,12 +10,20 @@ import { log } from "./log";
 
 const EMPTY: SearchOutcome = { hits: [], totalMatches: 0, truncated: false };
 
+export interface SearchCallOptions {
+  maxLines?: number;
+  /** When true, supersedes any earlier queued interactive search in the worker. */
+  supersede?: boolean;
+}
+
 export class SearchService {
   private worker: Worker | null = null;
   private nextId = 1;
   private pending = new Map<number, (outcome: SearchOutcome) => void>();
   private disposed = false;
   private restarts = 0;
+  private readonly cancelBuffer = new SharedArrayBuffer(4);
+  private readonly cancelState = new Int32Array(this.cancelBuffer);
 
   /**
    * `refill` returns every note the worker should hold, for when it has to
@@ -26,7 +34,7 @@ export class SearchService {
   }
 
   private start() {
-    const worker = new Worker(path.join(import.meta.dirname, "indexWorker.js"));
+    const worker = new Worker(path.join(import.meta.dirname, "indexWorker.js"), { workerData: this.cancelBuffer });
     worker.on("message", ({ id, outcome }: { id: number; outcome: SearchOutcome }) => {
       this.pending.get(id)?.(outcome);
       this.pending.delete(id);
@@ -67,12 +75,13 @@ export class SearchService {
     this.post({ type: "clear" });
   }
 
-  search(query: string, matchCase: boolean, useRegex: boolean): Promise<SearchOutcome> {
+  search(query: string, matchCase: boolean, useRegex: boolean, options?: SearchCallOptions): Promise<SearchOutcome> {
     if (!this.worker) return Promise.resolve({ ...EMPTY, error: "Search isn’t available right now." });
     const id = this.nextId++;
+    const gen = options?.supersede ? Atomics.add(this.cancelState, 0, 1) + 1 : undefined;
     return new Promise((resolve) => {
       this.pending.set(id, resolve);
-      this.post({ type: "search", id, query, matchCase, useRegex });
+      this.post({ type: "search", id, query, matchCase, useRegex, maxLines: options?.maxLines, gen });
     });
   }
 
