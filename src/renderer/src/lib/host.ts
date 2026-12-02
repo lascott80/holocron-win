@@ -27,6 +27,10 @@ export interface EditorApi {
   setHotkeys(entries: { key: string; command: string }[]): void;
   setAppearance(vars: Record<string, string>, mode: "dark" | "light"): void;
   insertTable(rows: number, columns: number): void;
+  insertCodeBlock?(language?: string): void;
+  insertCallout?(type?: string, collapsible?: boolean): void;
+  insertLink?(url?: string, label?: string): void;
+  insertBlock?(kind: string): void;
   insertAtPoint(x: number, y: number, text: string): void;
   insertAtCursor(text: string): void;
   scrollToLine(line: number): void;

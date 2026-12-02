@@ -419,6 +419,125 @@ export const toggleCode = toggleWrap("`");
 
 export const toggleHighlight = toggleWrap("==");
 
+/** Strips inline markdown formatting from a selection, or line prefixes on the cursor line. */
+export function clearFormatting(view) {
+  const { state } = view;
+  const range = state.selection.main;
+  if (range.empty) {
+    const line = state.doc.lineAt(range.head);
+    const prefix = /^(\s*)(?:#{1,6} |> ?(?:\\?\[![\w-]+\][+-]?\s*)?|[-*+] (?:\[[^\]]\] )?|\d+[.)] )/.exec(line.text);
+    if (!prefix) return false;
+    const from = line.from + prefix[1].length;
+    const to = line.from + prefix[0].length;
+    view.dispatch({
+      changes: { from, to, insert: "" },
+      selection: EditorSelection.cursor(Math.max(from, range.head - (to - from))),
+      scrollIntoView: true,
+      userEvent: "input.format",
+    });
+    return true;
+  }
+
+  let from = range.from;
+  let to = range.to;
+  // Expand to include immediate surrounding inline markers (e.g. **|selected|**).
+  const outerMarkers = ["***", "**", "__", "~~", "==", "`", "*", "_"];
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const m of outerMarkers) {
+      const len = m.length;
+      if (from >= len && to + len <= state.doc.length && state.sliceDoc(from - len, from) === m && state.sliceDoc(to, to + len) === m) {
+        from -= len;
+        to += len;
+        expanded = true;
+        break;
+      }
+    }
+  }
+
+  let text = state.sliceDoc(from, to);
+  const cleaned = text
+    // Inline code
+    .replace(/`([^`\n]+)`/g, "$1")
+    // Bold + italic, bold, italic, strikethrough, highlight
+    .replace(/\*\*\*([^*\n]+)\*\*\*/g, "$1")
+    .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+    .replace(/__([^_\n]+)__/g, "$1")
+    .replace(/\*([^*\n]+)\*/g, "$1")
+    .replace(/(^|[^\w])_([^_\n]+)_(?=[^\w]|$)/g, "$1$2")
+    .replace(/~~([^~\n]+)~~/g, "$1")
+    .replace(/==([^=\n]+)==/g, "$1")
+    // Markdown links [label](url) -> label
+    .replace(/!?\[([^\]\n]+)\]\([^)\n]+\)/g, "$1")
+    // Wikilinks [[target|alias]] or [[target]] -> alias or target
+    .replace(/!?\[\[([^\]|\n]+)\|([^\]\n]+)\]\]/g, "$2")
+    .replace(/!?\[\[([^\]\n]+)\]\]/g, "$1")
+    // Leading heading / blockquote / list markers on selected lines
+    .replace(/^([ \t]*)(?:#{1,6} |> ?|[-*+] (?:\[[^\]]\] )?|\d+[.)] )/gm, "$1");
+
+  if (cleaned === text) return false;
+  view.dispatch({
+    changes: { from, to, insert: cleaned },
+    selection: EditorSelection.range(from, from + cleaned.length),
+    scrollIntoView: true,
+    userEvent: "input.format",
+  });
+  return true;
+}
+
+/** Indents or outdents the current list item (or falls back to 2-space line indent). */
+export function indentList(view) {
+  if (shiftListItem(view, 1)) return true;
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  view.dispatch({ changes: { from: line.from, insert: "  " }, scrollIntoView: true, userEvent: "input.indent" });
+  return true;
+}
+
+export function outdentList(view) {
+  if (shiftListItem(view, -1)) return true;
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  const match = /^(?:  |\t| )/.exec(line.text);
+  if (!match) return false;
+  view.dispatch({ changes: { from: line.from, to: line.from + match[0].length }, scrollIntoView: true, userEvent: "delete.dedent" });
+  return true;
+}
+
+/** Wraps selection in [[…]], or inserts [[|]] to trigger note autocomplete. */
+export function insertWikilink(view) {
+  const { state } = view;
+  const range = state.selection.main;
+  const text = state.sliceDoc(range.from, range.to);
+  const insert = `[[${text}]]`;
+  const cursor = text ? range.from + insert.length : range.from + 2;
+  view.dispatch({
+    changes: { from: range.from, to: range.to, insert },
+    selection: EditorSelection.cursor(cursor),
+    scrollIntoView: true,
+    userEvent: "input.format",
+  });
+  return true;
+}
+
+/** Inserts a markdown link with an explicit URL and optional label. */
+export function insertLinkWithUrl(view, url = "", label = "") {
+  const { state } = view;
+  const range = state.selection.main;
+  const selected = state.sliceDoc(range.from, range.to);
+  const text = label || selected;
+  const cleanUrl = (url || "").trim();
+  if (!cleanUrl && !label) return insertLink(view);
+  const insert = `[${text}](${cleanUrl})`;
+  const cursor = text ? range.from + insert.length : range.from + 1;
+  view.dispatch({
+    changes: { from: range.from, to: range.to, insert },
+    selection: EditorSelection.cursor(cursor),
+    scrollIntoView: true,
+    userEvent: "input.format",
+  });
+  return true;
+}
+
 /**
  * Toggles a line prefix ("- ", "1. ", "> ") on every selected line: adds it
  * (replacing any other list marker) unless all lines already have it.
@@ -460,18 +579,19 @@ export const toggleNumberedList = toggleLinePrefix("numbered");
 export const toggleQuote = toggleLinePrefix("quote");
 
 /** Wraps the selected lines in a ``` block, or inserts an empty one. */
-export function insertCodeBlock(view) {
+export function insertCodeBlock(view, language = "") {
   const { state } = view;
   const { from, to } = state.selection.main;
   const first = state.doc.lineAt(from);
   const last = state.doc.lineAt(to);
+  const lang = typeof language === "string" ? language.trim() : "";
   if (from !== to) {
     view.dispatch({
       changes: [
-        { from: first.from, insert: "```\n" },
+        { from: first.from, insert: `\`\`\`${lang}\n` },
         { from: last.to, insert: "\n```" },
       ],
-      selection: { anchor: first.from + 3 },
+      selection: { anchor: lang ? first.from + 4 + lang.length : first.from + 3 },
       scrollIntoView: true,
       userEvent: "input.format",
     });
@@ -479,23 +599,29 @@ export function insertCodeBlock(view) {
   }
   const lead = first.text.trim() ? "\n" : "";
   const at = first.text.trim() ? first.to : first.from;
+  const insert = `${lead}\`\`\`${lang}\n\n\`\`\``;
+  // With a language chosen, place cursor inside the code body; otherwise on the fence info string.
+  const cursor = lang ? at + lead.length + 3 + lang.length + 1 : at + lead.length + 3;
   view.dispatch({
-    changes: { from: at, insert: `${lead}\`\`\`\n\n\`\`\`` },
-    selection: { anchor: at + lead.length + 3 },
+    changes: { from: at, insert },
+    selection: { anchor: cursor },
     scrollIntoView: true,
     userEvent: "input.format",
   });
   return true;
 }
 
-/** Inserts a note callout, with the selection (if any) as its body. */
-export function insertCallout(view) {
+/** Inserts a callout of `type` (default "note"), optionally collapsible, with selection as body. */
+export function insertCallout(view, type = "note", collapsible = false) {
   const { state } = view;
   const { from, to } = state.selection.main;
   const first = state.doc.lineAt(from);
   const last = state.doc.lineAt(to);
+  const kind = typeof type === "string" && type.trim() ? type.trim().toLowerCase() : "note";
+  const fold = collapsible ? "-" : "";
   const body = from === to ? "" : state.doc.sliceString(first.from, last.to).split("\n").map((line) => "> " + line).join("\n");
-  const block = `> [!note]\n${body || "> "}`;
+  const header = `> [!${kind}]${fold}`;
+  const block = `${header}\n${body || "> "}`;
   const at = from === to && first.text.trim() ? first.to : first.from;
   const lead = from === to && first.text.trim() ? "\n\n" : "";
   view.dispatch({
@@ -515,6 +641,105 @@ export function insertDivider(view) {
   view.dispatch({
     changes: { from: at, insert },
     selection: { anchor: at + insert.length },
+    scrollIntoView: true,
+    userEvent: "input.format",
+  });
+  return true;
+}
+
+/** Inserts a rich markdown block (math, mermaid, details, footnote, date, toc, query, base, cover). */
+export function insertBlock(view, kind) {
+  const { state } = view;
+  const { doc } = state;
+  const range = state.selection.main;
+  const line = doc.lineAt(range.head);
+  const atLineEnd = line.text.trim() ? line.to : line.from;
+  const lead = line.text.trim() ? "\n\n" : "";
+
+  if (kind === "date") {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const text = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    view.dispatch({
+      changes: { from: range.from, to: range.to, insert: text },
+      selection: EditorSelection.cursor(range.from + text.length),
+      scrollIntoView: true,
+      userEvent: "input.format",
+    });
+    return true;
+  }
+
+  if (kind === "footnote") {
+    const full = doc.toString();
+    let n = 1;
+    while (full.includes(`[^${n}]`)) n++;
+    const ref = `[^${n}]`;
+    const endSep = full.endsWith("\n\n") ? "" : full.endsWith("\n") ? "\n" : "\n\n";
+    const def = `${endSep}[^${n}]: `;
+    const changes = [
+      { from: range.from, to: range.to, insert: ref },
+      { from: doc.length, insert: def },
+    ];
+    const changeSet = state.changes(changes);
+    const defCursor = changeSet.newLength;
+    view.dispatch({
+      changes: changeSet,
+      selection: EditorSelection.cursor(defCursor),
+      scrollIntoView: true,
+      userEvent: "input.format",
+    });
+    return true;
+  }
+
+  if (kind === "cover") {
+    const full = doc.toString();
+    const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(full);
+    if (fm) {
+      const body = fm[1];
+      const hasBanner = /^banner:/m.test(body) || /^cover:/m.test(body);
+      const hasIcon = /^icon:/m.test(body);
+      if (hasBanner && hasIcon) {
+        view.dispatch({ selection: EditorSelection.cursor(0), scrollIntoView: true });
+        return true;
+      }
+      const add = [hasBanner ? "" : "banner: ", hasIcon ? "" : "icon: 📝"].filter(Boolean).join("\n") + "\n";
+      const insertAt = fm[0].indexOf("\n---") + 1;
+      view.dispatch({
+        changes: { from: insertAt, insert: add },
+        selection: EditorSelection.cursor(insertAt + (hasBanner ? add.length - 1 : "banner: ".length)),
+        scrollIntoView: true,
+        userEvent: "input.format",
+      });
+      return true;
+    }
+    const block = "---\nicon: 📝\nbanner: \n---\n\n";
+    view.dispatch({
+      changes: { from: 0, insert: block },
+      selection: EditorSelection.cursor("---\nicon: 📝\nbanner: ".length),
+      scrollIntoView: true,
+      userEvent: "input.format",
+    });
+    return true;
+  }
+
+  const templates = {
+    math: { text: "$$\n\n$$", offset: 3 },
+    mermaid: { text: "```mermaid\nflowchart LR\n  A --> B\n```", offset: 26 },
+    details: { text: "<details>\n<summary>Summary</summary>\n\n\n\n</details>", offset: 19, selectLen: 7 },
+    toc: { text: "[TOC]\n", offset: 6 },
+    query: { text: "```query\ntag:project\n```", offset: 9, selectLen: 11 },
+    base: { text: "```base\nfilter: tag:project\nviews:\n  - type: table\n    name: Notes\n```", offset: 16, selectLen: 11 },
+  };
+  const tpl = templates[kind];
+  if (!tpl) return false;
+  const insert = lead + tpl.text;
+  const anchor = atLineEnd + lead.length + tpl.offset;
+  const selection = tpl.selectLen
+    ? EditorSelection.range(anchor, anchor + tpl.selectLen)
+    : EditorSelection.cursor(anchor);
+  view.dispatch({
+    changes: { from: atLineEnd, insert },
+    selection,
     scrollIntoView: true,
     userEvent: "input.format",
   });

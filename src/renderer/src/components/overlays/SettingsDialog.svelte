@@ -18,6 +18,7 @@
     type AttachmentLayout,
     type CaptureTarget,
     type DarkImages,
+    type FormattingBarDensity,
     type ParagraphSpacing,
     type ReadingFont,
     type RevealMarkup,
@@ -69,7 +70,7 @@
     { label: "Crystal accent colour", keywords: "kyber sith jedi gold accent color", tab: "appearance", section: "Appearance" },
     { label: "Interface font", keywords: "ui font segoe", tab: "appearance", section: "Appearance" },
     { label: "CSS snippets", keywords: "custom css style snippets", tab: "appearance", section: "Appearance" },
-    { label: "Formatting bar", keywords: "toolbar formatting buttons", tab: "editor", section: "Editor" },
+    { label: "Formatting bar", keywords: "toolbar formatting buttons compact full density", tab: "editor", section: "Editor" },
     { label: "Editor & Reading View font", keywords: "font size mono serif system jetbrains", tab: "editor", section: "Editor" },
     { label: "Readable line length & width", keywords: "column width line length spacing paragraph", tab: "editor", section: "Editor" },
     { label: "Typewriter scrolling", keywords: "typewriter center scroll focus", tab: "editor", section: "Editor" },
@@ -154,6 +155,10 @@
   const attachmentLayouts: { value: AttachmentLayout; label: string }[] = [
     { value: "perNote", label: "A folder for each note" },
     { value: "single", label: "One folder" },
+  ];
+  const formattingBarDensityOptions: { value: FormattingBarDensity; label: string }[] = [
+    { value: "full", label: "Full (responsive)" },
+    { value: "compact", label: "Compact" },
   ];
 
   const CODE_KEYS: Record<string, string> = {
@@ -776,6 +781,12 @@
       {:else if tab === "editor"}
         <div class="group">
           {@render switchRow("Show the formatting bar above notes", s.showFormattingBar, toggle("showFormattingBar"))}
+          {#if s.showFormattingBar}
+            {#snippet barDensity()}
+              <Segmented label="Formatting bar layout" options={formattingBarDensityOptions} value={s.formattingBarDensity} onchange={(value) => app.setSetting("formattingBarDensity", value)} />
+            {/snippet}
+            {@render row("Formatting bar layout", barDensity, "Full automatically expands buttons as the pane widens; Compact keeps the minimal strip.")}
+          {/if}
           {#snippet font()}
             <div class="font-picker"><Segmented label="Font" options={fontOptions} value={s.editorFont} onchange={(value) => app.setSetting("editorFont", value)} /></div>
           {/snippet}

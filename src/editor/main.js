@@ -25,7 +25,7 @@ import { setFocused } from "./focus.js";
 import { hoverPreview } from "./hoverPreview.js";
 import { selectionToolbar } from "./selectionToolbar.js";
 import { focusMode } from "./focusMode.js";
-import { insertSizedTable, tableCommands, tableEditing } from "./tableEditing.js";
+import { insertSizedTable, tableCommands, tableContextAt, tableEditing } from "./tableEditing.js";
 import { folding } from "./folds.js";
 import { foldAllHeadings, foldHeading, headingFolding, unfoldAll, unfoldHeading } from "./headingFolds.js";
 import { comments } from "./comments.js";
@@ -51,7 +51,13 @@ import { footnotes } from "./footnotes.js";
 import { headingNavigation } from "./headings.js";
 import { tidyNote } from "./tidy.js";
 import {
+  clearFormatting,
+  indentList,
+  insertBlock,
   insertLink,
+  insertLinkWithUrl,
+  insertWikilink,
+  outdentList,
   setHeading,
   toggleBold,
   toggleCode,
@@ -99,6 +105,10 @@ const defaultEditorHotkeys = [
   { key: "Mod-Alt-1", command: "heading1" },
   { key: "Mod-Alt-2", command: "heading2" },
   { key: "Mod-Alt-3", command: "heading3" },
+  { key: "Mod-Alt-4", command: "heading4" },
+  { key: "Mod-Alt-5", command: "heading5" },
+  { key: "Mod-Alt-6", command: "heading6" },
+  { key: "Mod-Shift-\\", command: "clearFormatting" },
   { key: "Mod-Shift-v", command: "pastePlainText" }, // Paste as Plain Text (Windows convention)
   { key: "Mod-f", command: "find" },
   { key: "F3", command: "findNext" },
@@ -201,20 +211,45 @@ function selectionStats(state) {
   return { selectedWords: words, selectedCharacters: characters };
 }
 
-/** Active markdown format ids at the main cursor (for FormattingBar active states). */
+/** Active markdown format ids at the main cursor (for FormattingBar active states & context tools). */
 function activeFormats(state) {
-  const out = [];
-  const head = state.selection.main.head;
+  const seen = new Set();
+  const main = state.selection.main;
+  const head = main.head;
+  if (!main.empty) seen.add("hasSelection");
   const line = state.doc.lineAt(head);
   const text = line.text;
-  if (/^\s{0,3}#{1,6}\s/.test(text)) out.push("heading");
-  if (/^\s*[-*+]\s+\[[^\]]\]/.test(text)) out.push("task");
-  else if (/^\s*[-*+]\s+/.test(text)) out.push("bulletList");
-  else if (/^\s*\d+[.)]\s+/.test(text)) out.push("numberedList");
-  if (/^\s*>/.test(text)) out.push("quote");
+  const headingMatch = /^\s{0,3}(#{1,6})\s/.exec(text);
+  if (headingMatch) {
+    seen.add("heading");
+    seen.add(`heading${headingMatch[1].length}`);
+  }
+  if (/^\s*[-*+]\s+\[[^\]]\]/.test(text)) {
+    seen.add("task");
+    seen.add("list");
+  } else if (/^\s*[-*+]\s+/.test(text)) {
+    seen.add("bulletList");
+    seen.add("list");
+  } else if (/^\s*\d+[.)]\s+/.test(text)) {
+    seen.add("numberedList");
+    seen.add("list");
+  }
+  if (/^\s*>\s*\[![\w-]+\]/.test(text)) {
+    seen.add("callout");
+    seen.add("quote");
+  } else if (/^\s*>/.test(text)) {
+    seen.add("quote");
+  }
+
+  const tableCtx = tableContextAt(state, head);
+  if (tableCtx) {
+    seen.add("table");
+    if (tableCtx.align === "left") seen.add("tableAlignLeft");
+    else if (tableCtx.align === "center") seen.add("tableAlignCenter");
+    else if (tableCtx.align === "right") seen.add("tableAlignRight");
+  }
 
   const tree = syntaxTree(state);
-  const seen = new Set(out);
   for (let node = tree.resolveInner(head, -1); node; node = node.parent) {
     const name = node.name;
     if (name === "StrongEmphasis") seen.add("bold");
@@ -350,12 +385,19 @@ function createEditor(parent, pane = "main") {
     strikethrough: toggleStrikethrough,
     code: toggleCode,
     link: insertLink,
+    wikilink: insertWikilink,
+    clearFormatting,
+    indentList,
+    outdentList,
     task: toggleTask,
     moveDoneTasksDown,
     heading0: setHeading(0),
     heading1: setHeading(1),
     heading2: setHeading(2),
     heading3: setHeading(3),
+    heading4: setHeading(4),
+    heading5: setHeading(5),
+    heading6: setHeading(6),
     table: insertTable,
     highlight: toggleHighlight,
     bulletList: toggleBulletList,
@@ -492,7 +534,7 @@ function createEditor(parent, pane = "main") {
       }
       const head = view.state.selection.main.head;
       const line = view.state.doc.lineAt(head);
-      send({ type: "selection", id, line: line.number, column: head - line.from + 1 });
+      send({ type: "selection", id, line: line.number, column: head - line.from + 1, formats: activeFormats(view.state) });
     },
 
     /**
@@ -575,6 +617,34 @@ function createEditor(parent, pane = "main") {
       if (currentMode === "reading") return;
       view.focus();
       insertSizedTable(view, Math.max(1, rows), Math.max(1, columns));
+    },
+
+    /** Inserts a fenced code block with an optional language tag. */
+    insertCodeBlock(language = "") {
+      if (currentMode === "reading") return;
+      view.focus();
+      insertCodeBlock(view, language);
+    },
+
+    /** Inserts a callout of `type` (optionally collapsible). */
+    insertCallout(type = "note", collapsible = false) {
+      if (currentMode === "reading") return;
+      view.focus();
+      insertCallout(view, type, collapsible);
+    },
+
+    /** Inserts a markdown link with an explicit URL and optional label. */
+    insertLink(url = "", label = "") {
+      if (currentMode === "reading") return;
+      view.focus();
+      insertLinkWithUrl(view, url, label);
+    },
+
+    /** Inserts a named block snippet (math, mermaid, details, footnote, date, toc, query, base, cover). */
+    insertBlock(kind) {
+      if (currentMode === "reading") return;
+      view.focus();
+      insertBlock(view, kind);
     },
 
     /** Dims all but the current paragraph and keeps the cursor centred. */

@@ -26,6 +26,8 @@ export type DarkImages = "normal" | "dim" | "invertLight";
 export type RevealMarkup = "line" | "span";
 /** "perNote": each note's files in their own subfolder of the attachment folder; "single": all in it. */
 export type AttachmentLayout = "perNote" | "single";
+/** Toolbar layout density: "full" reveals all buttons that fit, "compact" keeps the minimal strip. */
+export type FormattingBarDensity = "full" | "compact";
 
 export interface Settings {
   reopenLastVault: boolean;
@@ -41,6 +43,8 @@ export interface Settings {
   /** Colour theme used when the effective appearance is light. */
   lightTheme: string;
   showFormattingBar: boolean;
+  /** Formatting bar layout density: "full" expands responsively, "compact" keeps the minimal strip. */
+  formattingBarDensity: FormattingBarDensity;
   editorFont: EditorFont;
   /** The installed font (a family name, or a comma-separated list) used when `editorFont` is "custom". */
   editorFontFamily: string;
@@ -129,6 +133,7 @@ export const defaultSettings: Settings = {
   darkTheme: DEFAULT_DARK_THEME,
   lightTheme: DEFAULT_LIGHT_THEME,
   showFormattingBar: true,
+  formattingBarDensity: "full",
   editorFont: "mono",
   editorFontFamily: "",
   editorFontSize: 16,
@@ -214,6 +219,7 @@ export function sanitizeSettings(raw: Partial<Record<keyof Settings, unknown>>):
   result.readingFont = oneOf<ReadingFont>(result.readingFont, ["same", "system", "serif", "mono", "custom"], "same");
   result.darkImages = oneOf<DarkImages>(result.darkImages, ["normal", "dim", "invertLight"], "normal");
   result.revealMarkup = oneOf<RevealMarkup>(result.revealMarkup, ["line", "span"], "line");
+  result.formattingBarDensity = oneOf<FormattingBarDensity>(result.formattingBarDensity, ["full", "compact"], "full");
   result.editorMode = oneOf(result.editorMode, ["livePreview", "source", "reading"], "livePreview");
   result.lastEditingMode = oneOf(result.lastEditingMode, ["livePreview", "source"], "livePreview");
   result.inspectorTab = oneOf(result.inspectorTab, ["outline", "links", "info"], "outline");

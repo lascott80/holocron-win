@@ -164,6 +164,11 @@ const deleteColumn = inTable((view, table, grid, { row, col }) => {
   return replaceTable(view, table, gridOps.deleteColumn(grid, col), row, Math.min(col, grid.header.length - 2));
 });
 
+const alignColumn = (align) => inTable((view, table, grid, { row, col }) => {
+  const next = grid.align[col] === align ? null : align;
+  return replaceTable(view, table, gridOps.align(grid, col, next), row, col);
+});
+
 // ---------- Tidy when leaving ----------
 
 /** Lines up a table's columns once the cursor leaves it (or the editor loses focus). */
@@ -310,6 +315,14 @@ export function convertToTable(view) {
 
 // ---------- Exports ----------
 
+/** Returns the table alignment ("left" | "center" | "right" | null) if cursor is in a table, else undefined. */
+export function tableContextAt(state, pos) {
+  const table = tableAt(state, pos);
+  if (!table) return null;
+  const here = cellAt(table, pos);
+  return { align: here ? (table.align[here.col] ?? null) : null };
+}
+
 export const tableCommands = {
   tableMoveRowUp: moveRow(-1),
   tableMoveRowDown: moveRow(1),
@@ -321,6 +334,9 @@ export const tableCommands = {
   tableInsertColumnRight: insertColumn(true),
   tableDeleteRow: deleteRow,
   tableDeleteColumn: deleteColumn,
+  tableAlignLeft: alignColumn("left"),
+  tableAlignCenter: alignColumn("center"),
+  tableAlignRight: alignColumn("right"),
   convertToTable,
 };
 
