@@ -15,7 +15,11 @@ export interface MenuItem {
 /** An item, or "-" for a separator. */
 export type MenuEntry = MenuItem | "-";
 
-interface OpenMenu {
+import { submenuEntries } from "./contextMenu";
+
+export { submenuEntries };
+
+export interface OpenMenu {
   entries: MenuEntry[];
   x: number;
   y: number;

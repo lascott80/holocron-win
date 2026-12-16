@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ContextMenuParams } from "@shared/ipc";
-import { buildContextMenu, mermaidCodeAt, tidySeparators, type ContextActions, type ContextTarget, type MenuEntry, type MenuItem } from "../../src/renderer/src/lib/contextMenu";
+import { buildContextMenu, mermaidCodeAt, submenuEntries, tidySeparators, type ContextActions, type ContextTarget, type MenuEntry, type MenuItem } from "../../src/renderer/src/lib/contextMenu";
 
 vi.mock("electron", () => ({ clipboard: {}, ClipboardItem: class {}, shell: {} }));
 const { isEditAction, parseAssetUrl, spellingWord } = await import("../../src/main/commands");
@@ -176,6 +176,19 @@ describe("buildContextMenu", () => {
 describe("tidySeparators", () => {
   it("drops leading, trailing and doubled separators", () => {
     expect(tidySeparators(["-", { label: "A" }, "-", "-", { label: "B" }, "-"]).map((e) => (e === "-" ? "-" : e.label))).toEqual(["A", "-", "B"]);
+  });
+});
+
+describe("submenuEntries", () => {
+  it("returns [] safely when a stale submenu index is out of bounds, a separator, or not a submenu", () => {
+    const entries: MenuEntry[] = [{ label: "Open" }, "-", { label: "Attachments", items: [{ label: "Organise" }] }];
+    expect(submenuEntries(entries, 2)).toEqual([{ label: "Organise" }]);
+    expect(submenuEntries(entries, 23)).toEqual([]);
+    expect(submenuEntries(entries, -1)).toEqual([]);
+    expect(submenuEntries(entries, null)).toEqual([]);
+    expect(submenuEntries(entries, 1)).toEqual([]);
+    expect(submenuEntries(entries, 0)).toEqual([]);
+    expect(submenuEntries([], 23)).toEqual([]);
   });
 });
 

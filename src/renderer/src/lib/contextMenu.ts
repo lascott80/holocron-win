@@ -174,6 +174,16 @@ export function tidySeparators(entries: MenuEntry[]): MenuEntry[] {
   return out;
 }
 
+/** Submenu items for `entries[index]`, or [] when out of bounds, a separator, or not a submenu. */
+export function submenuEntries<T extends { items?: (T | "-")[] }>(
+  entries: readonly (T | "-")[],
+  index: number | null | undefined,
+): (T | "-")[] {
+  if (index == null || index < 0 || index >= entries.length) return [];
+  const entry = entries[index];
+  return entry && entry !== "-" && Array.isArray(entry.items) ? entry.items : [];
+}
+
 const CLOSE_FENCE = /^\s{0,3}(`{3,}|~{3,})\s*$/;
 
 /**

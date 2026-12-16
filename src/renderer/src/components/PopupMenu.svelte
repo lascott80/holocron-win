@@ -2,13 +2,13 @@
      Keyboard: ↑/↓ move, → opens a submenu (or the next menu-bar menu), ← goes back, ↵ runs, Esc closes. -->
 <script lang="ts">
   import { Check, ChevronRight } from "@lucide/svelte";
-  import { menu, type MenuEntry, type MenuItem } from "../lib/menu.svelte";
+  import { menu, submenuEntries, type MenuEntry, type MenuItem, type OpenMenu } from "../lib/menu.svelte";
   import { tick } from "svelte";
 
   let root = $state<HTMLDivElement>();
   let position = $state({ x: 0, y: 0 });
   let highlighted = $state(-1);
-  let submenu = $state<{ index: number; x: number; y: number } | null>(null);
+  let submenu = $state<{ owner: OpenMenu; index: number; x: number; y: number } | null>(null);
   let subHighlighted = $state(-1);
   let subElement = $state<HTMLDivElement>();
   let subCloseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -22,12 +22,16 @@
 
   const current = $derived(menu.current);
   const entries = $derived(current?.entries ?? []);
-  const subEntries = $derived(submenu ? ((entries[submenu.index] as MenuItem).items ?? []) : []);
+  // Scoped to the exact OpenMenu instance so a stale submenu from a previous menu can never render for a new one.
+  const activeSubmenu = $derived(current && submenu?.owner === current ? submenu : null);
+  const subEntries = $derived(activeSubmenu ? submenuEntries(entries, activeSubmenu.index) : []);
 
   $effect(() => {
-    if (!current) return;
+    clearSubCloseTimer();
     highlighted = -1;
     submenu = null;
+    subHighlighted = -1;
+    if (!current) return;
     position = { x: current.x, y: current.y };
     void tick().then(() => {
       // Keep the menu inside the window.
@@ -39,6 +43,7 @@
       };
       root.focus();
     });
+    return () => clearSubCloseTimer();
   });
 
   function isEnabled(entry: MenuEntry): entry is MenuItem {
@@ -47,16 +52,22 @@
 
   function activate(item: MenuItem) {
     if (item.items) return;
+    clearSubCloseTimer();
+    submenu = null;
+    subHighlighted = -1;
+    highlighted = -1;
     menu.close();
     item.run?.();
   }
 
   function openSubmenu(index: number, element: HTMLElement) {
+    if (!current) return;
+    const owner = current;
     const rect = element.getBoundingClientRect();
-    submenu = { index, x: rect.right + 2, y: rect.top - 4 };
+    submenu = { owner, index, x: rect.right + 2, y: rect.top - 4 };
     subHighlighted = -1;
     void tick().then(() => {
-      if (!subElement || !submenu) return;
+      if (!subElement || !submenu || submenu.owner !== owner) return;
       const sub = subElement.getBoundingClientRect();
       submenu = {
         ...submenu,
@@ -75,7 +86,7 @@
   }
 
   function onKeydown(event: KeyboardEvent) {
-    const inSub = submenu !== null && subHighlighted >= 0;
+    const inSub = activeSubmenu !== null && subHighlighted >= 0;
     const list = inSub ? subEntries : entries;
     const index = inSub ? subHighlighted : highlighted;
     const set = (value: number) => (inSub ? (subHighlighted = value) : (highlighted = value));
@@ -136,7 +147,7 @@
     <button
       class="menu-item"
       class:destructive={item.destructive}
-      class:highlighted={isSub ? subHighlighted === index : highlighted === index || submenu?.index === index}
+      class:highlighted={isSub ? subHighlighted === index : highlighted === index || activeSubmenu?.index === index}
       disabled={item.disabled}
       role="menuitem"
       tabindex="-1"
@@ -151,7 +162,7 @@
         if (item.items && !item.disabled) {
           clearSubCloseTimer();
           openSubmenu(index, event.currentTarget);
-        } else if (submenu) {
+        } else if (activeSubmenu) {
           // Brief grace delay so diagonal travel toward the open submenu doesn't close it.
           clearSubCloseTimer();
           subCloseTimer = setTimeout(() => {
@@ -189,8 +200,17 @@
       {@render row(item, index, false)}
     {/each}
   </div>
-  {#if submenu}
-    <div class="menu submenu" role="menu" tabindex="-1" bind:this={subElement} style:left="{submenu.x}px" style:top="{submenu.y}px" onpointerenter={clearSubCloseTimer}>
+  {#if activeSubmenu && subEntries.length > 0}
+    <div
+      class="menu submenu"
+      role="menu"
+      tabindex="-1"
+      bind:this={subElement}
+      style:left="{activeSubmenu.x}px"
+      style:top="{activeSubmenu.y}px"
+      onpointerenter={clearSubCloseTimer}
+      oncontextmenu={(event) => event.preventDefault()}
+    >
       {#each subEntries as item, index (index)}
         {@render row(item, index, true)}
       {/each}
