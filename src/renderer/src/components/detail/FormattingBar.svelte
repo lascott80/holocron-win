@@ -258,6 +258,11 @@
     app.templatePicker = "insert";
   }
 
+  function pickAttachment() {
+    closePopovers();
+    void app.attachFiles();
+  }
+
   // Styled keycap tooltip state
   interface TipState {
     title: string;
@@ -689,7 +694,7 @@
   </Popover>
 {:else if openPopover === "insert"}
   <Popover anchor={insertButton} label="Insert block" onclose={closePopovers}>
-    <InsertBlockPicker onblock={pickBlock} ontemplate={pickTemplate} />
+    <InsertBlockPicker onblock={pickBlock} ontemplate={pickTemplate} onattach={pickAttachment} />
   </Popover>
 {:else if openPopover === "help"}
   <Popover anchor={helpButton} align="end" label="Markdown cheat sheet" onclose={closePopovers}>

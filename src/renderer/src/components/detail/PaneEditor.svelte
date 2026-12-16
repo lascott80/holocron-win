@@ -70,7 +70,10 @@
     event.stopPropagation();
     const files = [...(event.dataTransfer?.files ?? [])].map((file) => window.holocronHost.pathForFile(file)).filter(Boolean);
     if (!files.length) return;
-    const texts = await call<string[]>("importFiles", files);
+    const notePath = id.startsWith("tab:")
+      ? (app.vault?.tabs.find((tab) => "tab:" + tab.id === id)?.path ?? null)
+      : (app.vault?.panes[id]?.path ?? null);
+    const texts = await call<string[]>("importFiles", files, notePath);
     if (texts?.length) api?.insertAtPoint(event.clientX, event.clientY, texts.join("\n") + "\n");
   }
 

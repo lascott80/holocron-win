@@ -49,6 +49,8 @@ export interface EditorApi {
   destroy(): void;
   /** The index changed: ```query blocks run again (debounced, §9.5). */
   indexChanged(): void;
+  /** Reloads local vault images after an attachment changes on disk. */
+  refreshImages?(): void;
   /** How ```base blocks are drawn: mounts the Base view into a widget's element, returning an unmount function. */
   setBlockHost(host: { mountBase: (element: HTMLElement, source: string) => () => void }): void;
   [method: string]: unknown;

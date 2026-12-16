@@ -171,6 +171,7 @@
 {#if app.graphOpen && vault}{#await import("./components/overlays/GraphView.svelte") then { default: GraphView }}<GraphView />{/await}{/if}
 {#if vault?.pendingDeletion}{#await import("./components/overlays/DeleteConfirm.svelte") then { default: DeleteConfirm }}<DeleteConfirm />{/await}{/if}
 {#if app.renamingTag !== null && vault}{#await import("./components/overlays/RenameTagDialog.svelte") then { default: RenameTagDialog }}<RenameTagDialog />{/await}{/if}
+{#if app.renamingAttachment !== null && vault}{#await import("./components/overlays/RenameAttachmentDialog.svelte") then { default: RenameAttachmentDialog }}<RenameAttachmentDialog />{/await}{/if}
 {#if app.workspaceDialog && vault}{#await import("./components/overlays/WorkspaceDialog.svelte") then { default: WorkspaceDialog }}<WorkspaceDialog />{/await}{/if}
 {#if vault?.attachmentCleanup}{#await import("./components/overlays/AttachmentCleanup.svelte") then { default: AttachmentCleanup }}<AttachmentCleanup />{/await}{/if}
 {#if vault?.attachmentOrganise}{#await import("./components/overlays/OrganiseAttachments.svelte") then { default: OrganiseAttachments }}<OrganiseAttachments />{/await}{/if}

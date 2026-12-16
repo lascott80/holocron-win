@@ -122,7 +122,7 @@
     event.stopPropagation();
     const files = [...(event.dataTransfer?.files ?? [])].map((file) => window.holocronHost.pathForFile(file)).filter(Boolean);
     if (!files.length) return;
-    const texts = await call<string[]>("importFiles", files);
+    const texts = await call<string[]>("importFiles", files, app.doc?.path ?? null);
     if (texts?.length) editorFor("main")?.insertAtPoint(event.clientX, event.clientY, texts.join("\n") + "\n");
   }
 </script>

@@ -3,7 +3,7 @@
      way Holocron can't update are listed as skipped. Links are updated; the
      change is checked, logged and can be undone. -->
 <script lang="ts">
-  import { ArrowRight, FolderTree, TriangleAlert } from "@lucide/svelte";
+  import { ArrowRight, CircleX, FolderTree, Search, TriangleAlert } from "@lucide/svelte";
   import { basename, dirname, stem } from "@core/paths";
   import { app } from "../../lib/app.svelte";
   import { run } from "../../lib/host";
@@ -13,7 +13,12 @@
   const plan = $derived(app.vault?.attachmentOrganise ?? null);
   const moves = $derived(plan?.moves ?? []);
   const skipped = $derived(plan?.skipped ?? []);
+  let filter = $state("");
   let unticked = $state(new Set<string>());
+  const visibleMoves = $derived.by(() => {
+    const q = filter.trim().toLowerCase();
+    return q ? moves.filter((move) => move.from.toLowerCase().includes(q) || move.to.toLowerCase().includes(q)) : moves;
+  });
   const chosen = $derived(moves.filter((move) => !unticked.has(move.from)));
 
   function toggle(path: string, checked: boolean) {
@@ -23,8 +28,20 @@
     unticked = next;
   }
 
+  function selectAll(checked: boolean) {
+    unticked = checked ? new Set() : new Set(moves.map((move) => move.from));
+  }
+
   const files = (n: number) => (n === 1 ? "1 attachment" : `${n} attachments`);
-  const notesChanged = $derived(plan?.notesChanged === 1 ? "1 note" : `${plan?.notesChanged ?? 0} notes`);
+  const affectedNotesCount = $derived.by(() => {
+    const moveNotes = plan?.moveNotes;
+    if (!moveNotes) return plan?.notesChanged ?? 0;
+    if (chosen.length === moves.length) return plan?.notesChanged ?? 0;
+    const set = new Set<string>();
+    for (const move of chosen) for (const note of moveNotes[move.from] ?? []) set.add(note);
+    return set.size;
+  });
+  const notesChanged = $derived(affectedNotesCount === 1 ? "1 note" : `${affectedNotesCount} notes`);
   const title = $derived(plan?.scope ? `Organise “${stem(plan.scope)}”’s Attachments` : "Organise Attachments");
   const notes = (paths: string[]) => paths.slice(0, 2).map((path) => `“${stem(path)}”`).join(", ") + (paths.length > 2 ? ` and ${paths.length - 2} more` : "");
 </script>
@@ -48,8 +65,25 @@
     </div>
 
     {#if moves.length}
+      <div class="toolbar">
+        <span>{files(chosen.length)} of {moves.length} selected · {notesChanged} updated</span>
+        <span class="spacer"></span>
+        <button class="link" onclick={() => selectAll(true)}>Select All</button>
+        <button class="link" onclick={() => selectAll(false)}>Select None</button>
+      </div>
+
+      {#if moves.length >= 6}
+        <div class="filter-bar">
+          <Search size={13} />
+          <input type="text" bind:value={filter} placeholder="Filter attachments…" aria-label="Filter attachments" spellcheck="false" />
+          {#if filter}
+            <button class="clear-btn" aria-label="Clear filter" onclick={() => (filter = "")}><CircleX size={13} /></button>
+          {/if}
+        </div>
+      {/if}
+
       <ul class="list">
-        {#each moves as move (move.from)}
+        {#each visibleMoves as move (move.from)}
           <li class:off={unticked.has(move.from)} title="{move.from} → {move.to}">
             <Checkbox label="" ariaLabel={move.from} checked={!unticked.has(move.from)} onchange={(checked) => toggle(move.from, checked)} />
             <div class="move">
@@ -218,5 +252,63 @@
   .actions .button {
     height: 32px;
     min-width: 92px;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 12px;
+    color: var(--ui-text-2);
+  }
+  .spacer {
+    flex: 1;
+  }
+  .link {
+    border: none;
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: var(--ui-accent);
+    cursor: pointer;
+  }
+  .link:hover {
+    text-decoration: underline;
+  }
+  .filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 9px;
+    border: 1px solid var(--ui-border);
+    border-radius: 6px;
+    background: var(--ui-editor);
+    color: var(--ui-text-3);
+  }
+  .filter-bar input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ui-text);
+    font: inherit;
+    font-size: 12px;
+    outline: none;
+  }
+  .clear-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background: transparent;
+    color: var(--ui-text-3);
+    padding: 4px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .clear-btn:hover {
+    background: var(--ui-chip);
+    color: var(--ui-text);
   }
 </style>

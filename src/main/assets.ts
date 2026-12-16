@@ -4,11 +4,9 @@
 
 import fs from "node:fs";
 import { Readable } from "node:stream";
-import { IMAGE_EXTENSIONS, extname } from "@core/paths";
+import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, PDF_EXTENSIONS, VIDEO_EXTENSIONS, extname, isEmbeddableAttachment } from "@core/paths";
 
-export const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov", "m4v", "ogv"]);
-export const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "m4a", "ogg", "flac", "aac", "opus"]);
-export const PDF_EXTENSIONS = new Set(["pdf"]);
+export { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, PDF_EXTENSIONS, VIDEO_EXTENSIONS };
 
 const MIME_TYPES: Record<string, string> = {
   png: "image/png",
@@ -22,6 +20,7 @@ const MIME_TYPES: Record<string, string> = {
   tiff: "image/tiff",
   heic: "image/heic",
   avif: "image/avif",
+  ico: "image/x-icon",
   mp4: "video/mp4",
   m4v: "video/mp4",
   webm: "video/webm",
@@ -39,8 +38,7 @@ const MIME_TYPES: Record<string, string> = {
 
 /** Whether the asset scheme may serve this vault path: images, audio, video and PDF only. */
 export function isServableAsset(path: string): boolean {
-  const ext = extname(path).toLowerCase();
-  return IMAGE_EXTENSIONS.has(ext) || VIDEO_EXTENSIONS.has(ext) || AUDIO_EXTENSIONS.has(ext) || PDF_EXTENSIONS.has(ext);
+  return isEmbeddableAttachment(path);
 }
 
 /** The Content-Type for a servable asset. */

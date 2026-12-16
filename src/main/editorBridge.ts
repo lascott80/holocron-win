@@ -90,6 +90,10 @@ export class EditorBridge implements EditorPort {
     if (this.isReady) this.call("insertAtCursor", text);
   }
 
+  refreshAssets() {
+    if (this.isReady) this.call("refreshImages");
+  }
+
   /** Coalesced: the index changes often while typing (REQUIREMENTS IDX-06). */
   setVaultData(make: () => unknown) {
     if (this.vaultDataTimer) clearTimeout(this.vaultDataTimer);
@@ -148,7 +152,7 @@ export class EditorBridge implements EditorPort {
       }
       case "pasteImage": {
         if (!vault || typeof message.data !== "string") return;
-        const text = vault.pasteImage(message.name, message.mime ?? "image/png", Buffer.from(message.data, "base64"));
+        const text = vault.pasteImage(message.name, message.mime ?? "image/png", Buffer.from(message.data, "base64"), this.shown.path ?? undefined);
         if (text) this.insertAtCursor(text);
         break;
       }

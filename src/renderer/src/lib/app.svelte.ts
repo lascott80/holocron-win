@@ -61,6 +61,8 @@ class AppStore {
   syncReview = $state<string | null>(null);
   /** The tag Rename Tag… is renaming (FOP-13), or null. */
   renamingTag = $state<string | null>(null);
+  /** The attachment Rename Attachment… is renaming (vault path), or null. */
+  renamingAttachment = $state<string | null>(null);
   /** Graph view (UI-42): open, and what it showed last time. */
   graphOpen = $state(false);
   graphScope = $state<"vault" | "local">("vault");
@@ -298,6 +300,17 @@ class AppStore {
       copyDiagram: () => void copyDiagram(diagram),
       copyImage: () => run("copyImageAt", params.x, params.y),
       openImage: (src) => run("openImage", src),
+      showImageInFolder: (src) => run("showAssetInFolder", src),
+      renameImage: (src) => {
+        void call<string | null>("resolveAssetPath", src).then((vaultPath) => {
+          if (vaultPath) this.renamingAttachment = vaultPath;
+        });
+      },
+      copyImagePath: (src) => {
+        void call<string | null>("resolveAssetPath", src).then((vaultPath) => {
+          if (vaultPath) void navigator.clipboard.writeText(vaultPath);
+        });
+      },
       edit,
       copyMarkdown: () => editor()?.run("copyMarkdown"),
       pastePlainText: () => {
@@ -367,6 +380,13 @@ class AppStore {
     const path = this.editedPath;
     if (!path || this.readingView) return;
     run("splitAtHeading", path, this.cursor.line);
+  }
+
+  /** Opens the file picker and inserts the chosen attachments at the focused editor's cursor. */
+  async attachFiles() {
+    if (!this.vault || this.readingView) return;
+    const texts = await call<string[] | undefined>("pickAttachments", this.editedPath);
+    if (texts?.length) editor()?.insertAtCursor(texts.join("\n"));
   }
 
   showSearch(query?: string) {

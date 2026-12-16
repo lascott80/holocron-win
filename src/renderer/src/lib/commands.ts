@@ -134,6 +134,7 @@ export const commands: Command[] = [
   { id: "exportPdf", title: "Export as PDF…", enabled: hasNote, run: () => void exportNote("pdf") },
   { id: "exportHtml", title: "Export as HTML…", enabled: hasNote, run: () => void exportNote("html") },
   { id: "print", title: "Print…", shortcut: "Ctrl+P", enabled: hasNote, run: () => void exportNote("print") },
+  { id: "attachFile", title: "Attach File…", enabled: canFormat, run: () => void app.attachFiles() },
   { id: "organiseAttachments", title: "Organise Attachments…", enabled: hasVault, run: () => run("requestAttachmentOrganise") },
   { id: "organiseNoteAttachments", title: "Organise This Note’s Attachments…", enabled: hasNote, run: () => run("requestAttachmentOrganise", app.doc?.path) },
   { id: "cleanUpAttachments", title: "Clean Up Unused Attachments…", enabled: hasVault, run: () => run("requestAttachmentCleanup") },
@@ -367,7 +368,7 @@ export interface MenuGroup {
 export const menus: { title: string; items: (string | MenuGroup)[] }[] = [
   {
     title: "File",
-    items: ["newNote", "newNoteFromTemplate", "newFolder", "newBase", "newTab", "pinTab", "bookmark", "-", "quickCapture", "quickOpen", "commandPalette", "-", "openVault", "createVault", "-", "save", "closeTab", "closeVault", "-", "versionHistory", "showNoteInExplorer", "showVaultInExplorer", "-", "exportPdf", "exportHtml", "print", "-", { title: "Attachments", items: ["organiseAttachments", "organiseNoteAttachments", "-", "cleanUpAttachments", "emptyUnusedAttachments", "-", "undoAttachmentChange"] }, "-", "settings", "-", "quitApp"],
+    items: ["newNote", "newNoteFromTemplate", "newFolder", "newBase", "newTab", "pinTab", "bookmark", "-", "quickCapture", "quickOpen", "commandPalette", "-", "openVault", "createVault", "-", "save", "closeTab", "closeVault", "-", "versionHistory", "showNoteInExplorer", "showVaultInExplorer", "-", "exportPdf", "exportHtml", "print", "-", { title: "Attachments", items: ["attachFile", "-", "organiseAttachments", "organiseNoteAttachments", "-", "cleanUpAttachments", "emptyUnusedAttachments", "-", "undoAttachmentChange"] }, "-", "settings", "-", "quitApp"],
   },
   { title: "Edit", items: ["undo", "redo", "-", "copyMarkdown", "pastePlainText", "-", "find", "findNext", "findPrevious", "selectNextOccurrence", "searchVault", "copySearchResults"] },
   {

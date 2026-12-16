@@ -19,6 +19,7 @@ export function noteDetails(path: () => string | null, active: () => boolean = (
   $effect(() => {
     const current = path();
     void app.vault?.indexRevision;
+    void app.vault?.treeRevision;
     if (!current || !active()) {
       request++;
       details = null;

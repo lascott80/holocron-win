@@ -2,10 +2,12 @@ import { describe, expect, test } from "vitest";
 import {
   attachmentPaths,
   isAttachmentTarget,
+  isGenericPastedName,
   linkText,
   normalize,
   pastedImageName,
   resolve,
+  sanitizeAttachmentName,
 } from "@core/attachments";
 
 describe("Attachment resolution", () => {
@@ -49,10 +51,29 @@ describe("Attachment resolution", () => {
     expect(isAttachmentTarget("v1.2 notes")).toBe(false); // "2 notes" isn't an extension
   });
 
-  test("link text uses the name when unique", () => {
+  test("link text embeds images and media, links other files, and uses the name when unique", () => {
     expect(linkText("Lore/Crystals/kyber.jpg", paths)).toBe("![[kyber.jpg]]");
     expect(linkText("Attachments/diagram.png", paths)).toBe("![[Attachments/diagram.png]]");
-    expect(linkText("Docs/report.pdf", paths)).toBe("[[report.pdf]]");
+    expect(linkText("Docs/report.pdf", paths)).toBe("![[report.pdf]]");
+    expect(linkText("Media/clip.mp4", [...paths, "Media/clip.mp4"])).toBe("![[clip.mp4]]");
+    expect(linkText("Media/song.mp3", [...paths, "Media/song.mp3"])).toBe("![[song.mp3]]");
+    expect(linkText("Docs/archive.zip", [...paths, "Docs/archive.zip"])).toBe("[[archive.zip]]");
+    expect(linkText("Assets/favicon.ico", [...paths, "Assets/favicon.ico"])).toBe("![[favicon.ico]]");
+  });
+
+  test("sanitizes attachment names for Windows and wikilinks", () => {
+    expect(sanitizeAttachmentName("photo [1] #final.png")).toEqual({ base: "photo -1- -final", ext: "png" });
+    expect(sanitizeAttachmentName("CON.png")).toEqual({ base: "CON-file", ext: "png" });
+    expect(sanitizeAttachmentName("  a:b|c?.pdf  ")).toEqual({ base: "a-b-c-", ext: "pdf" });
+    expect(sanitizeAttachmentName("...", "Attachment")).toEqual({ base: "Attachment", ext: "" });
+  });
+
+  test("detects generic clipboard image names", () => {
+    expect(isGenericPastedName("")).toBe(true);
+    expect(isGenericPastedName("image.png")).toBe(true);
+    expect(isGenericPastedName("IMAGE.JPG")).toBe(true);
+    expect(isGenericPastedName("blob")).toBe(true);
+    expect(isGenericPastedName("architecture-diagram.png")).toBe(false);
   });
 
   test("pasted image names", () => {

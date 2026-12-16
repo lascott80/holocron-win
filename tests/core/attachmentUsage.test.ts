@@ -207,3 +207,23 @@ describe("Rewriting attachment links", () => {
     expect(brokenLinks([{ oldNote: "Kyber.md", newNote: "Kyber.md", before: text, after: text }], before, after, moves)).toEqual(["Kyber.md"]);
   });
 });
+
+describe("Canvas attachment protection", () => {
+  test("treats files referenced by .canvas file nodes and text cards as used and protected", () => {
+    const attachments = ["Attachments/board-photo.png", "Attachments/card-diagram.svg", "Attachments/orphan.png"];
+    const canvas = JSON.stringify({
+      nodes: [
+        { id: "1", type: "file", file: "Attachments/board-photo.png", x: 0, y: 0, width: 200, height: 200 },
+        { id: "2", type: "text", text: "See ![[card-diagram.svg]]", x: 0, y: 0, width: 200, height: 200 },
+      ],
+      edges: [],
+    });
+    const usage = attachmentUsage([["Note.md", "No links here."]], attachments, [["Board.canvas", canvas]]);
+    expect(unusedAttachments(usage)).toEqual(["Attachments/orphan.png"]);
+    expect(usage.mentions.get("Attachments/board-photo.png")).toEqual(new Set(["Board.canvas"]));
+    expect(usage.mentions.get("Attachments/card-diagram.svg")).toEqual(new Set(["Board.canvas"]));
+    const plan = planOrganise(usage, "Attachments", ["Note.md", ...attachments]);
+    expect(plan.moves).toEqual([]);
+    expect(plan.skipped.map((s) => s.path).sort()).toEqual(["Attachments/board-photo.png", "Attachments/card-diagram.svg"]);
+  });
+});

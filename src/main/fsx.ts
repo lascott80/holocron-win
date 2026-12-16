@@ -97,7 +97,17 @@ export function removeIfEmpty(folder: string): boolean {
   try {
     fs.rmdirSync(folder);
     return true;
-  } catch {
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EPERM" || code === "EACCES") {
+      try {
+        fs.chmodSync(folder, 0o777);
+        fs.rmdirSync(folder);
+        return true;
+      } catch {
+        return false;
+      }
+    }
     return false;
   }
 }

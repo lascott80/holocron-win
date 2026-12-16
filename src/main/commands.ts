@@ -2,7 +2,7 @@
 // from the renderer, so each command checks their types before use.
 
 import os from "node:os";
-import { app as electronApp, clipboard, ClipboardItem, shell } from "electron";
+import { app as electronApp, clipboard, ClipboardItem, dialog, shell } from "electron";
 import { quickOpenSearch } from "@core/quickOpen";
 import { prefilledProperties } from "@core/base";
 import { setProperty as setPropertyText } from "@core/properties";
@@ -229,6 +229,23 @@ export function createCommands(app: HolocronApp): Record<string, Command> {
       const file = asset && app.vault?.resolveAsset(asset.kind, asset.target, asset.from);
       if (file) void shell.openPath(file);
     },
+    /** Reveals a local editor image (holocron-asset://) in File Explorer. */
+    showAssetInFolder: (src) => {
+      const asset = parseAssetUrl(str(src));
+      const file = asset && app.vault?.resolveAsset(asset.kind, asset.target, asset.from);
+      if (file) shell.showItemInFolder(file);
+    },
+    /** Resolves a local editor image (holocron-asset://) to its vault-relative path, or null. */
+    resolveAssetPath: (src) => {
+      const asset = parseAssetUrl(str(src));
+      return (asset && app.vault?.resolveAssetVaultPath(asset.kind, asset.target, asset.from)) ?? null;
+    },
+    /** Opens a vault attachment in its default OS app. */
+    openAttachment: withVault((vault, vaultPath) => {
+      const target = str(vaultPath);
+      const file = vault.abs(target);
+      if (vault.contains(file)) void shell.openPath(file);
+    }),
 
     // Tabs and navigation
     open: withVault((vault, path, newTab) => vault.open(str(path), bool(newTab))),
@@ -312,14 +329,25 @@ export function createCommands(app: HolocronApp): Record<string, Command> {
     requestAttachmentUndo: withVault((vault) => vault.requestAttachmentUndo()),
     confirmAttachmentAction: withVault((vault) => vault.confirmAttachmentAction()),
     cancelAttachmentAction: withVault((vault) => vault.cancelAttachmentAction()),
-    importFiles: withVault((vault, files) => vault.importFiles(strings(files))),
-    /** Saves a picture from pasted HTML (base64) as an attachment; returns its embed text, or null. */
-    saveAttachmentData: withVault((vault, name, mime, data) => {
+    importFiles: withVault((vault, files, notePath) => vault.importFiles(strings(files), optStr(notePath) ?? undefined)),
+    /** Opens the OS file picker, copies chosen external files into the note's attachment folder, and returns embed/link texts. */
+    pickAttachments: withVault(async (vault, notePath) => {
+      const options: Electron.OpenDialogOptions = {
+        title: "Attach Files",
+        properties: ["openFile", "multiSelections"],
+      };
+      const result = app.window ? await dialog.showOpenDialog(app.window, options) : await dialog.showOpenDialog(options);
+      if (result.canceled || !result.filePaths.length) return [];
+      return vault.importFiles(result.filePaths, optStr(notePath) ?? undefined);
+    }),
+    renameAttachment: withVault((vault, fromPath, newName) => vault.renameAttachment(str(fromPath), str(newName))),
+    /** Saves a picture from pasted HTML or clipboard (base64) as an attachment; returns its embed text, or null. */
+    saveAttachmentData: withVault((vault, name, mime, data, notePath) => {
       const type = str(mime).toLowerCase();
       if (!/^image\/[\w.+-]+$/.test(type)) throw new TypeError("Expected an image type");
-      // Only a bare file name (no folders); empty → "Pasted image <timestamp>.<ext>".
+      // Only a bare file name (no folders); empty or generic → "Pasted image <timestamp>.<ext>".
       const fileName = (optStr(name) ?? "").split(/[\\/]/).pop() ?? "";
-      return vault.pasteImage(fileName, type, Buffer.from(str(data), "base64"));
+      return vault.pasteImage(fileName, type, Buffer.from(str(data), "base64"), optStr(notePath) ?? undefined);
     }),
     runToastAction: withVault((vault) => vault.runToastAction()),
     dismissToast: withVault((vault) => vault.dismissToast()),

@@ -34,7 +34,7 @@ import { configureQueryBlocks, queryBlocks, queryIndexChanged } from "./queryBlo
 import { math } from "./math.js";
 import { emoji } from "./emoji.js";
 import { livePreview, setRevealMode } from "./livePreview.js";
-import { currentNote, imagePaste, imageViewer, inlineImages, setImageContext } from "./images.js";
+import { currentNote, imagePaste, imageViewer, inlineImages, refreshImages, setImageContext } from "./images.js";
 import { mediaEmbeds } from "./media.js";
 import { youtubeCards } from "./youtube.js";
 import { htmlRendering } from "./html.js";
@@ -473,11 +473,28 @@ function createEditor(parent, pane = "main") {
       ...defaultKeymap,
       indentWithTab,
     ]),
-    imagePaste((image) => send({ type: "pasteImage", ...image })),
+    imagePaste({
+      onFiles: async (paths) => {
+        const texts = await window.holocronHost?.call("importFiles", paths, currentId);
+        if (texts?.length) api.insertAtCursor(texts.join("\n"));
+      },
+      onImages: async (images) => {
+        if (!window.holocronHost) {
+          for (const image of images) send({ type: "pasteImage", ...image });
+          return;
+        }
+        const texts = [];
+        for (const image of images) {
+          const text = await window.holocronHost.call("saveAttachmentData", image.name, image.mime, image.data, currentId);
+          if (text) texts.push(text);
+        }
+        if (texts.length) api.insertAtCursor(texts.join("\n"));
+      },
+    }),
     // Formatted pastes as markdown; local pictures in them are saved as attachments first.
     pasteMarkdown({
-      saveImage: (mime, data) => window.holocronHost?.call("saveAttachmentData", "", mime, data) ?? Promise.resolve(null),
-      importFile: (path) => window.holocronHost?.call("importFiles", [path]).then((texts) => texts?.[0] ?? null) ?? Promise.resolve(null),
+      saveImage: (mime, data) => window.holocronHost?.call("saveAttachmentData", "", mime, data, currentId) ?? Promise.resolve(null),
+      importFile: (path) => window.holocronHost?.call("importFiles", [path], currentId).then((texts) => texts?.[0] ?? null) ?? Promise.resolve(null),
       // A lone pasted link becomes [Page title](url) (ED-76; main returns null when the setting is off).
       fetchTitle: window.holocronHost ? (url) => window.holocronHost.call("fetchPageTitle", url) : undefined,
     }),
@@ -572,6 +589,11 @@ function createEditor(parent, pane = "main") {
     indexChanged() {
       queryIndexChanged();
       invalidateEmbeds();
+    },
+
+    /** Reloads local vault images after an attachment changes on disk. */
+    refreshImages() {
+      refreshImages(view);
     },
 
     /** How ```base blocks are drawn: `mountBase(element, source)` mounts the app's Base view, returning an unmount function. */

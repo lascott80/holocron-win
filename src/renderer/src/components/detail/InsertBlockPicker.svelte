@@ -7,6 +7,7 @@
     GitBranch,
     Image,
     ListTree,
+    Paperclip,
     Search,
     Sigma,
     SquareChevronRight,
@@ -17,9 +18,11 @@
   let {
     onblock,
     ontemplate,
+    onattach,
   }: {
     onblock: (kind: string) => void;
     ontemplate: () => void;
+    onattach?: () => void;
   } = $props();
 
   interface BlockItem {
@@ -77,6 +80,19 @@
       <span class="detail">{item.detail}</span>
     </button>
   {/each}
+  {#if onattach}
+    <button
+      type="button"
+      class="row"
+      role="menuitem"
+      onmousedown={(e) => e.preventDefault()}
+      onclick={onattach}
+    >
+      <span class="ico"><Paperclip size={14} strokeWidth={1.9} /></span>
+      <span class="label">Attach file…</span>
+      <span class="detail">image, PDF, media</span>
+    </button>
+  {/if}
   <button
     type="button"
     class="row"

@@ -244,6 +244,11 @@ describe("Organise Attachments", () => {
       ],
       skipped: [],
       notesChanged: 2,
+      moveNotes: {
+        "Attachments/Lore/Kyber/crystal.png": ["Lore/Holocron.md"],
+        "Attachments/logo.png": ["Ilum.md", "Lore/Holocron.md"],
+        "Attachments/stray.png": ["Ilum.md"],
+      },
       scope: null,
     });
 
@@ -376,5 +381,40 @@ describe("Undo Last Attachment Change", () => {
     await vault.confirmAttachmentAction();
     expect(vault.errorMessage).toContain("is no longer there");
     expect(temp.exists("Attachments/Lore/Kyber/crystal.png")).toBe(false); // nothing half-undone
+  });
+});
+
+describe("Renaming attachments and canvas protection", () => {
+  it("renames an attachment, rewrites links across notes, preserves extension, and supports Undo", async () => {
+    const renamed = await vault.renameAttachment("Attachments/Lore/Kyber/map.png", "star-map");
+    expect(renamed).toBe("Attachments/Lore/Kyber/star-map.png");
+    expect(temp.exists("Attachments/Lore/Kyber/star-map.png")).toBe(true);
+    expect(temp.exists("Attachments/Lore/Kyber/map.png")).toBe(false);
+    expect(temp.read("Lore/Kyber.md")).toContain("![map](../Attachments/Lore/Kyber/star-map.png)");
+
+    vault.runToastAction();
+    expect(temp.exists("Attachments/Lore/Kyber/map.png")).toBe(true);
+    expect(temp.read("Lore/Kyber.md")).toContain("![map](../Attachments/Lore/Kyber/map.png)");
+  });
+
+  it("protects attachments referenced by .canvas files during cleanup, organise, and rename", async () => {
+    temp.write(
+      "Board.canvas",
+      JSON.stringify({
+        nodes: [{ id: "1", type: "file", file: "Attachments/stray.png", x: 0, y: 0, width: 200, height: 200 }],
+        edges: [],
+      }),
+    );
+    vault.reload();
+    await vault.indexingFinished();
+
+    await vault.requestAttachmentCleanup();
+    expect(vault.attachmentCleanup?.map((item) => item.path)).not.toContain("Attachments/stray.png");
+    vault.cancelAttachmentCleanup();
+
+    const blocked = await vault.renameAttachment("Attachments/stray.png", "renamed.png");
+    expect(blocked).toBeNull();
+    expect(vault.errorMessage).toContain("Board");
+    expect(temp.exists("Attachments/stray.png")).toBe(true);
   });
 });

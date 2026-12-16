@@ -1,6 +1,6 @@
 <!-- The right-hand panel (UI-16..UI-19): the open note's outline, its links and file info. -->
 <script lang="ts">
-  import { FolderOpen, GripVertical, Link2, CornerDownRight, PanelRightClose, Search, CircleX } from "@lucide/svelte";
+  import { FolderOpen, GripVertical, Link2, CornerDownRight, PanelRightClose, Search, CircleX, File, Paperclip, Pencil, TriangleAlert, ExternalLink } from "@lucide/svelte";
   import type { InspectorTab } from "@shared/settings";
   import { dirname } from "@core/paths";
   import { plainText } from "@core/noteParser";
@@ -76,6 +76,10 @@
   });
 
   const properties = $derived((shown?.properties ?? []).filter((p) => !["tags", "tag", "aliases", "alias"].includes(p.key.toLowerCase())));
+  const attachments = $derived(shown?.attachments ?? []);
+  const formatSize = (bytes: number) =>
+    bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  const thumbUrl = (vaultPath: string) => `holocron-asset://embed/${encodeURIComponent("/" + vaultPath)}`;
 
   const numberFormat = new Intl.NumberFormat();
   const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -297,6 +301,61 @@
               </div>
             </section>
           {/if}
+
+          <section>
+            <div class="section-header">
+              <span class="section-label">Attachments</span>
+              <span class="count-chip">{numberFormat.format(attachments.length)}</span>
+              {#if !app.readingView}
+                <button class="attach-add" title="Attach file…" aria-label="Attach file" onclick={() => void app.attachFiles()}>
+                  <Paperclip size={11} />
+                  Add…
+                </button>
+              {/if}
+            </div>
+            {#if attachments.length === 0}
+              <p class="empty compact">No attachments linked in this note.</p>
+            {:else}
+              <ul class="attachments-list">
+                {#each attachments as item (item.path ?? item.target)}
+                  <li class="att-row" class:missing={item.missing}>
+                    <div class="att-thumb">
+                      {#if item.path && item.isImage}
+                        <img src={thumbUrl(item.path)} alt="" loading="lazy" />
+                      {:else if item.missing}
+                        <TriangleAlert size={13} />
+                      {:else}
+                        <File size={13} />
+                      {/if}
+                    </div>
+                    <div class="att-meta">
+                      <span class="att-name" title={item.path ?? item.target}>{item.target}</span>
+                      <span class="att-sub">
+                        {#if item.missing}
+                          Missing file
+                        {:else}
+                          {formatSize(item.size)}
+                        {/if}
+                      </span>
+                    </div>
+                    {#if item.path}
+                      <div class="att-actions">
+                        <button class="att-btn" title="Open in default app" aria-label="Open {item.target}" onclick={() => run("openAttachment", item.path)}>
+                          <ExternalLink size={12} />
+                        </button>
+                        <button class="att-btn" title="Rename attachment…" aria-label="Rename {item.target}" onclick={() => (app.renamingAttachment = item.path)}>
+                          <Pencil size={12} />
+                        </button>
+                        <button class="att-btn" title="Show in File Explorer" aria-label="Show {item.target} in File Explorer" onclick={() => run("showInFolder", item.path)}>
+                          <FolderOpen size={12} />
+                        </button>
+                      </div>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </section>
 
           <div>
             <button class="button show-in-folder" onclick={() => path && run("showInFolder", path)}>
@@ -582,5 +641,114 @@
     height: 28px;
     padding: 0 12px;
     font-size: 12px;
+  }
+  .attach-add {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 0;
+    background: transparent;
+    color: var(--ui-accent-text);
+    font-size: 11px;
+    padding: 2px 5px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .attach-add:hover {
+    background: var(--ui-chip);
+  }
+  .empty.compact {
+    padding: 2px 0;
+    text-align: left;
+    font-size: 11.5px;
+  }
+  .attachments-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .att-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    border-radius: 6px;
+    background: var(--ui-chip);
+  }
+  .att-row.missing {
+    background: color-mix(in srgb, var(--ui-warning) 10%, transparent);
+  }
+  .att-thumb {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 4px;
+    overflow: hidden;
+    background: var(--ui-panel);
+    color: var(--ui-text-3);
+  }
+  .att-row.missing .att-thumb {
+    color: var(--ui-warning);
+  }
+  .att-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .att-meta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .att-name {
+    font-size: 12px;
+    color: var(--ui-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .att-sub {
+    font-size: 10.5px;
+    color: var(--ui-text-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .att-row.missing .att-sub {
+    color: var(--ui-warning);
+  }
+  .att-actions {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    opacity: 0.72;
+  }
+  .att-row:hover .att-actions,
+  .att-row:focus-within .att-actions {
+    opacity: 1;
+  }
+  .att-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--ui-text-2);
+    cursor: pointer;
+  }
+  .att-btn:hover {
+    background: var(--ui-panel);
+    color: var(--ui-text);
   }
 </style>

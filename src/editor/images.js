@@ -10,7 +10,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view
 import { syntaxTree } from "@codemirror/language";
 import { ICONS, openImageViewer } from "./diagramViewer.js";
 
-const IMAGE_EXT = "png|jpe?g|gif|webp|svg|bmp|tiff?|heic|avif";
+const IMAGE_EXT = "png|jpe?g|gif|webp|svg|bmp|tiff?|heic|avif|ico";
 const EMBED = new RegExp(`!\\[\\[([^\\[\\]|#^\\n]+?\\.(?:${IMAGE_EXT}))(?:\\|(\\d+)(?:x(\\d+))?)?\\]\\]`, "gi");
 const EMBED_INNER = new RegExp(`^[^\\[\\]|#^\\n]+?\\.(?:${IMAGE_EXT})(?:\\|\\d+(?:x\\d+)?)?$`, "i");
 
@@ -584,20 +584,66 @@ export const inlineImages = StateField.define({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-/** Pasting image data (e.g. a screenshot) hands it to Holocron to save. */
-export function imagePaste(onImage) {
+/** Clears the dark-theme light-image cache and reloads local vault images in `view` after disk changes. */
+let assetRefreshVersion = 0;
+export function refreshImages(view) {
+  lightImages.clear();
+  assetRefreshVersion++;
+  for (const img of view.dom.querySelectorAll('img[src^="holocron-asset://"]')) {
+    try {
+      const url = new URL(img.src);
+      url.searchParams.set("v", String(assetRefreshVersion));
+      img.src = url.toString();
+    } catch {
+      // Leave malformed src alone.
+    }
+  }
+}
+
+/**
+ * Pasting files or image data (e.g. a screenshot or files copied in File
+ * Explorer) hands them to Holocron to save/import in order.
+ * Accepts either a legacy `onImage(img)` callback or `{ onImages, onFiles, pathForFile }`.
+ */
+export function imagePaste(handler) {
+  const options =
+    typeof handler === "function"
+      ? { onImages: (images) => images.forEach((img) => handler(img)) }
+      : handler;
+  const pathForFile = options.pathForFile ?? ((file) => globalThis.window?.holocronHost?.pathForFile?.(file) ?? "");
+
   return EditorView.domEventHandlers({
     paste(event) {
-      const files = [...(event.clipboardData?.files ?? [])].filter((file) => file.type.startsWith("image/"));
+      const files = [...(event.clipboardData?.files ?? [])];
       if (!files.length) return false;
-      event.preventDefault();
+      const diskPaths = [];
+      const imageBlobs = [];
       for (const file of files) {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const base64 = String(reader.result).split(",")[1] ?? "";
-          onImage({ name: file.name, mime: file.type, data: base64 });
-        };
-        reader.readAsDataURL(file);
+        const diskPath = options.onFiles ? pathForFile(file) : "";
+        if (diskPath) diskPaths.push(diskPath);
+        else if (file.type.startsWith("image/")) imageBlobs.push(file);
+      }
+      if (!diskPaths.length && !imageBlobs.length) return false;
+      event.preventDefault();
+      if (diskPaths.length && options.onFiles) void options.onFiles(diskPaths);
+      if (imageBlobs.length && options.onImages) {
+        void Promise.all(
+          imageBlobs.map(
+            (file) =>
+              new Promise((resolve) => {
+                const reader = new FileReader();
+                reader.onload = () => {
+                  const base64 = String(reader.result).split(",")[1] ?? "";
+                  resolve({ name: file.name, mime: file.type, data: base64 });
+                };
+                reader.onerror = () => resolve(null);
+                reader.readAsDataURL(file);
+              }),
+          ),
+        ).then((results) => {
+          const valid = results.filter(Boolean);
+          if (valid.length) void options.onImages(valid);
+        });
       }
       return true;
     },

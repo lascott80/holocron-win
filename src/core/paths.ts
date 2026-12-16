@@ -5,8 +5,12 @@
 export const NOTE_EXTENSIONS = new Set(["md", "markdown"]);
 
 export const IMAGE_EXTENSIONS = new Set([
-  "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff", "heic", "avif",
+  "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff", "heic", "avif", "ico",
 ]);
+
+export const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov", "m4v", "ogv"]);
+export const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "m4a", "ogg", "flac", "aac", "opus"]);
+export const PDF_EXTENSIONS = new Set(["pdf"]);
 
 /** The last path component: "Lore/Kyber.md" → "Kyber.md". */
 export function basename(path: string): string {
@@ -54,6 +58,28 @@ export function isNote(path: string): boolean {
 
 export function isImage(path: string): boolean {
   return IMAGE_EXTENSIONS.has(extname(path).toLowerCase());
+}
+
+export function isVideo(path: string): boolean {
+  return VIDEO_EXTENSIONS.has(extname(path).toLowerCase());
+}
+
+export function isAudio(path: string): boolean {
+  return AUDIO_EXTENSIONS.has(extname(path).toLowerCase());
+}
+
+export function isPdf(path: string): boolean {
+  return PDF_EXTENSIONS.has(extname(path).toLowerCase());
+}
+
+export function isMedia(path: string): boolean {
+  const ext = extname(path).toLowerCase();
+  return VIDEO_EXTENSIONS.has(ext) || AUDIO_EXTENSIONS.has(ext) || PDF_EXTENSIONS.has(ext);
+}
+
+/** Whether Holocron renders this attachment inline (images, audio, video, PDF). */
+export function isEmbeddableAttachment(path: string): boolean {
+  return isImage(path) || isMedia(path);
 }
 
 /** A JSON Canvas file (".canvas", the format Obsidian uses): shown read-only, never indexed (UI-45). */

@@ -2,7 +2,7 @@
      note links to, for review before moving them to the unused folder. Files a
      note mentions without a link start unticked. -->
 <script lang="ts">
-  import { File, Paperclip, TriangleAlert } from "@lucide/svelte";
+  import { CircleX, File, FolderOpen, Paperclip, Search, TriangleAlert } from "@lucide/svelte";
   import { basename, dirname, join, stem } from "@core/paths";
   import { UNUSED_FOLDER } from "@core/attachmentUsage";
   import { app } from "../../lib/app.svelte";
@@ -12,9 +12,15 @@
 
   const items = $derived(app.vault?.attachmentCleanup ?? []);
   const holding = $derived(join(app.settings.attachmentFolder.replace(/^\/+|\/+$/g, ""), UNUSED_FOLDER));
+  let filter = $state("");
+  let preview = $state<(typeof items)[number] | null>(null);
   // Unmentioned files start ticked, mentioned ones unticked; the user's changes are kept here.
   let toggled = $state(new Map<string, boolean>());
   const isChosen = (item: (typeof items)[number]) => toggled.get(item.path) ?? item.mentionedIn.length === 0;
+  const visibleItems = $derived.by(() => {
+    const q = filter.trim().toLowerCase();
+    return q ? items.filter((item) => item.path.toLowerCase().includes(q)) : items;
+  });
   const chosen = $derived(items.filter(isChosen));
   const chosenSize = $derived(chosen.reduce((sum, item) => sum + item.size, 0));
   const mentioned = $derived(items.filter((item) => item.mentionedIn.length > 0).length);
@@ -59,17 +65,46 @@
       <button class="link" onclick={() => selectAll(false)}>Select None</button>
     </div>
 
+    {#if items.length >= 6}
+      <div class="filter-bar">
+        <Search size={13} />
+        <input type="text" bind:value={filter} placeholder="Filter unused files…" aria-label="Filter unused files" spellcheck="false" />
+        {#if filter}
+          <button class="clear-btn" aria-label="Clear filter" onclick={() => (filter = "")}><CircleX size={13} /></button>
+        {/if}
+      </div>
+    {/if}
+
+    {#if preview}
+      <div class="preview-card">
+        <div class="preview-head">
+          <span class="preview-name" title={preview.path}>{basename(preview.path)} · {formatSize(preview.size)}</span>
+          <button class="link" onclick={() => preview && run("showInFolder", preview.path)}>Show in Explorer</button>
+          <button class="link" onclick={() => (preview = null)}>Close</button>
+        </div>
+        <img class="preview-img" src={thumbnail(preview.path)} alt={basename(preview.path)} />
+      </div>
+    {/if}
+
     <ul class="list">
-      {#each items as item (item.path)}
+      {#each visibleItems as item (item.path)}
         <li class:off={!isChosen(item)}>
           <Checkbox label="" ariaLabel={item.path} checked={isChosen(item)} onchange={(checked) => toggle(item.path, checked)} />
-          <div class="thumb">
-            {#if item.isImage}
+          {#if item.isImage}
+            <button
+              type="button"
+              class="thumb clickable"
+              title="Preview {basename(item.path)}"
+              aria-label="Preview {basename(item.path)}"
+              onclick={() => (preview = preview?.path === item.path ? null : item)}
+            >
               <img src={thumbnail(item.path)} alt="" loading="lazy" />
-            {:else}
+            </button>
+          {:else}
+            <div class="thumb">
               <File size={18} />
-            {/if}
-          </div>
+            </div>
+          {/if}
           <div class="name">
             <span class="file">{basename(item.path)}</span>
             {#if item.mentionedIn.length}
@@ -79,6 +114,15 @@
             {/if}
           </div>
           <span class="size">{formatSize(item.size)}</span>
+          <button
+            type="button"
+            class="reveal-btn"
+            title="Show in File Explorer"
+            aria-label="Show {basename(item.path)} in File Explorer"
+            onclick={() => run("showInFolder", item.path)}
+          >
+            <FolderOpen size={13} />
+          </button>
         </li>
       {/each}
     </ul>
@@ -229,5 +273,80 @@
   .actions .button {
     height: 32px;
     min-width: 92px;
+  }
+  .filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 9px;
+    border: 1px solid var(--ui-border);
+    border-radius: 6px;
+    background: var(--ui-editor);
+    color: var(--ui-text-3);
+  }
+  .filter-bar input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ui-text);
+    font: inherit;
+    font-size: 12px;
+    outline: none;
+  }
+  .clear-btn,
+  .reveal-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background: transparent;
+    color: var(--ui-text-3);
+    padding: 4px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .clear-btn:hover,
+  .reveal-btn:hover {
+    background: var(--ui-chip);
+    color: var(--ui-text);
+  }
+  .thumb.clickable {
+    border: 0;
+    padding: 0;
+    cursor: zoom-in;
+  }
+  .preview-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--ui-strong-border);
+    border-radius: 8px;
+    background: var(--ui-editor);
+  }
+  .preview-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+  }
+  .preview-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ui-text);
+    font-weight: 500;
+  }
+  .preview-img {
+    max-width: 100%;
+    max-height: 200px;
+    object-fit: contain;
+    border-radius: 6px;
+    background: var(--ui-panel);
   }
 </style>

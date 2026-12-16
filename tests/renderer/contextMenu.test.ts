@@ -155,6 +155,21 @@ describe("buildContextMenu", () => {
     expect(labels(image).slice(0, 3)).toEqual(["Copy Image", "Open Image", "-"]);
     item(image, "Open Image").run!();
     expect(a.calls).toEqual([["openImage", "holocron-asset://embed/a.png?from=n.md"]]);
+
+    const localCalls: [string, string][] = [];
+    const localActions = {
+      ...actions(),
+      showImageInFolder: (src: string) => localCalls.push(["show", src]),
+      renameImage: (src: string) => localCalls.push(["rename", src]),
+      copyImagePath: (src: string) => localCalls.push(["copyPath", src]),
+    };
+    const localImage = buildContextMenu(params(), { inEditor: true, image: "holocron-asset://embed/a.png?from=n.md" }, localActions);
+    expect(labels(localImage).slice(0, 6)).toEqual(["Copy Image", "Open Image", "Show in File Explorer", "Rename Attachment…", "Copy Vault Path", "-"]);
+    item(localImage, "Rename Attachment…").run!();
+    expect(localCalls).toEqual([["rename", "holocron-asset://embed/a.png?from=n.md"]]);
+
+    const webImage = buildContextMenu(params(), { inEditor: true, image: "https://example.com/a.png" }, localActions);
+    expect(labels(webImage).slice(0, 3)).toEqual(["Copy Image", "Open Image", "-"]);
   });
 });
 

@@ -16,6 +16,7 @@ import { rewrite as rewriteLinks, relativePath as relativeLinkPath } from "@core
 import { linkMentionOnLine } from "@core/mentions";
 import * as Attachments from "@core/attachments";
 import {
+  attachmentLinkTargets,
   attachmentUsage,
   attachmentsOnlyUsedBy,
   brokenLinks,
@@ -47,6 +48,7 @@ import type {
   AttachmentOrganiseView,
   ConflictView,
   DocView,
+  NoteAttachmentInfo,
   NoteDetails,
   PaneInfo,
   PropertySummary,
@@ -80,6 +82,8 @@ export interface EditorPort {
   insertAtCursor(text: string): void;
   /** Autocomplete data; coalesced by the port. */
   setVaultData(make: () => unknown): void;
+  /** Refreshes inline vault images after an attachment file changes on disk. */
+  refreshAssets?(): void;
 }
 
 export const nullEditor: EditorPort = {
@@ -92,6 +96,7 @@ export const nullEditor: EditorPort = {
   applyTemplate() {},
   insertAtCursor() {},
   setVaultData() {},
+  refreshAssets() {},
 };
 
 /** Restores a trashed item; null when it can't be restored. */
@@ -153,7 +158,7 @@ export interface AttachmentLogEntry {
   id: string;
   /** ISO time it was made. */
   date: string;
-  kind: "organise" | "cleanup" | "delete";
+  kind: "organise" | "cleanup" | "delete" | "rename";
   /** What the toast said, e.g. "Organised 12 attachments". */
   summary: string;
   moves: AttachmentMove[];
@@ -461,6 +466,9 @@ export class Vault {
       else this.canvasRevision++;
     }
     if (viewerChanged) this.changed();
+    if (paths.some((changed) => changed === "" || P.isEmbeddableAttachment(changed) || this.attachmentLookup.has(changed))) {
+      this.refreshEditorAssets();
+    }
     for (const [path, document] of [...this.documents]) {
       if (selfEchoes?.has(path)) continue;
       const affected = paths.some((changed) => changed === "" || changed === path || path.startsWith(changed + "/"));
@@ -2150,14 +2158,14 @@ export class Vault {
 
   /**
    * Fills in `pendingDeletionAttachments`: files that only the notes in
-   * `items` use and no other note mentions. None if any note can't be read.
+   * `items` use and no other note or canvas mentions. None if any note can't be read.
    */
   private async findAttachmentsGoingWith(items: string[]) {
     await this.indexingFinished();
     if (this.pendingDeletion !== items) return;
-    const { texts, unreadable } = this.readAllNotes();
-    if (unreadable.length) return;
-    const usage = attachmentUsage(texts, this.attachments);
+    const [{ texts, unreadable }, canvases] = await Promise.all([this.readAllNotesAsync(), this.readAllCanvasesAsync()]);
+    if (this.pendingDeletion !== items || unreadable.length) return;
+    const usage = attachmentUsage(texts, this.attachments, canvases);
     const going = (path: string) => items.some((item) => P.isUnder(path, item));
     const attachments = attachmentsOnlyUsedBy(usage, going).filter((path) => !going(path) && !P.isUnder(path, this.holdingFolder));
     if (!attachments.length) return;
@@ -2418,7 +2426,7 @@ export class Vault {
     }
     if (folderMove) {
       const inFolder = this.attachments.filter((path) => P.isUnder(path, folderMove!.from));
-      const usage = attachmentUsage(texts, inFolder);
+      const usage = attachmentUsage(texts, inFolder, this.readAllCanvases());
       const mentioned = inFolder.find((path) => usage.mentions.get(path)!.size > 0);
       if (mentioned) {
         const note = [...usage.mentions.get(mentioned)!][0]!;
@@ -2525,6 +2533,15 @@ export class Vault {
 
   // MARK: Attachments
 
+  /** Vault-relative path of a servable asset inside the vault, or null. */
+  resolveAssetVaultPath(kind: string, target: string, fromNote: string): string | null {
+    if (kind === "relative" && target.includes(":")) return null; // not a local path
+    const path = this.attachmentLookup.resolve(target, fromNote);
+    if (path === null || !isServableAsset(path)) return null;
+    const file = this.abs(path);
+    return this.contains(file) ? path : null;
+  }
+
   /**
    * The file an image or media embed points to, for the editor's asset
    * protocol. `kind` is "embed" (![[name]]) or "relative" (![](path), <img
@@ -2532,11 +2549,13 @@ export class Vault {
    * vault (never a note, script or any other file).
    */
   resolveAsset(kind: string, target: string, fromNote: string): string | null {
-    if (kind === "relative" && target.includes(":")) return null; // not a local path
-    const path = this.attachmentLookup.resolve(target, fromNote);
-    if (path === null || !isServableAsset(path)) return null;
-    const file = this.abs(path);
-    return this.contains(file) ? file : null;
+    const path = this.resolveAssetVaultPath(kind, target, fromNote);
+    return path === null ? null : this.abs(path);
+  }
+
+  private refreshEditorAssets() {
+    this.editor.refreshAssets?.();
+    for (const port of this.paneEditors.values()) port.refreshAssets?.();
   }
 
   private get attachmentFolder(): string {
@@ -2551,36 +2570,41 @@ export class Vault {
   }
 
   /**
-   * Saves pasted data as a new file in the shown note's attachment folder
-   * and returns the text that embeds it.
+   * Saves pasted data as a new file in the target note's attachment folder
+   * and returns the text that embeds or links it.
    */
-  saveAttachment(data: Uint8Array, fileName: string): string {
-    const ext = P.extname(fileName) || "png";
-    const base = P.stem(fileName) || "Attachment";
-    const path = this.uniquePath(base, ext, this.attachmentFolderFor(this.activeTab?.path));
+  saveAttachment(data: Uint8Array, fileName: string, notePath: string | null | undefined = this.activeTab?.path): string {
+    const { base, ext } = Attachments.sanitizeAttachmentName(fileName, "Attachment");
+    const path = this.uniquePath(base, ext || "png", this.attachmentFolderFor(notePath));
     fsx.writeAtomic(this.abs(path), data, { withoutOverwriting: true });
     this.reload();
     return Attachments.linkText(path, this.attachments);
   }
 
   /**
-   * Adds dropped files: files already in the vault are linked where they are;
-   * others are copied into the attachment folder. Returns the text to insert
-   * for each (notes get a [[link]], images an embed).
+   * Adds dropped or picked files: files already in the vault are linked where
+   * they are; others are copied into `notePath`'s attachment folder. Folders
+   * are skipped with a clear message. Returns the text to insert for each
+   * (notes get a [[link]], images/media an ![[embed]], other files [[link]]).
    */
-  importFiles(files: string[]): string[] {
+  importFiles(files: string[], notePath: string | null | undefined = this.activeTab?.path): string[] {
     const added: string[] = [];
     let copied = false;
     for (const file of files) {
+      if (fsx.isDirectory(file)) {
+        this.showError(`Couldn’t add “${nodePath.basename(file)}”: folders can’t be attached.`);
+        continue;
+      }
       let path: string;
       if (this.contains(file)) {
         path = this.relative(file);
       } else {
         try {
-          const ext = nodePath.extname(file).slice(1);
-          const base = ext ? nodePath.basename(file, "." + ext) : nodePath.basename(file);
-          path = this.uniquePath(base, ext, this.attachmentFolderFor(this.activeTab?.path));
-          fsx.copy(file, this.abs(path));
+          const { base, ext } = Attachments.sanitizeAttachmentName(nodePath.basename(file), "Attachment");
+          path = this.uniquePath(base, ext, this.attachmentFolderFor(notePath));
+          const destination = this.abs(path);
+          fsx.copy(file, destination);
+          fsx.makeWritable(destination);
           copied = true;
         } catch (error) {
           this.showError(`Couldn’t add “${nodePath.basename(file)}”: ${message(error)}`);
@@ -2591,6 +2615,63 @@ export class Vault {
     }
     if (copied) this.reload();
     return added.map((path) => (P.isNote(path) ? `[[${P.withoutExtension(path)}]]` : Attachments.linkText(path, this.attachments)));
+  }
+
+  /**
+   * Renames an attachment in place and updates every note's links to it
+   * (with dry-run verification, rollback, and Undo logging). Preserves the
+   * file's extension when `rawNewName` omits one. Returns the new vault path,
+   * or null if unchanged or blocked.
+   */
+  async renameAttachment(fromPath: string, rawNewName: string): Promise<string | null> {
+    if (!this.attachmentLookup.has(fromPath) || !fsx.exists(this.abs(fromPath))) {
+      this.showError(`“${fromPath}” isn’t in this vault.`);
+      return null;
+    }
+    const oldExt = P.extname(fromPath);
+    const cleaned = Attachments.sanitizeAttachmentName(rawNewName, "");
+    if (!cleaned.base) {
+      this.showError(INVALID_NAME);
+      return null;
+    }
+    const ext = cleaned.ext || oldExt;
+    const fileName = ext ? `${cleaned.base}.${ext}` : cleaned.base;
+    const to = P.join(P.dirname(fromPath), fileName);
+    if (to === fromPath) return fromPath;
+
+    const result = await this.attachmentUsageNow();
+    if (!result) return null;
+    const mentionedBy = [...(result.usage.mentions.get(fromPath) ?? [])];
+    if (mentionedBy.length) {
+      this.showError(
+        `Couldn’t rename “${P.basename(fromPath)}” because “${P.stem(mentionedBy[0]!)}” mentions it in a way Holocron can’t update.`,
+      );
+      return null;
+    }
+
+    const caseOnly = to.toLowerCase() === fromPath.toLowerCase();
+    if (caseOnly) {
+      try {
+        const temp = P.join(P.dirname(fromPath), `.holocron-rename-${Date.now()}`);
+        fsx.move(this.abs(fromPath), this.abs(temp));
+        fsx.move(this.abs(temp), this.abs(to));
+      } catch (error) {
+        this.showError(`Couldn’t rename “${P.basename(fromPath)}”: ${message(error)}`);
+        return null;
+      }
+      this.reload();
+      this.refreshEditorAssets();
+      this.changed();
+      return to;
+    }
+
+    const moves: AttachmentMove[] = [{ from: fromPath, to }];
+    if (this.moveAttachments(moves) === null) return null;
+    const summary = `Renamed “${P.basename(fromPath)}” to “${P.basename(to)}”`;
+    const id = this.logAttachmentChange("rename", summary, moves);
+    this.refreshEditorAssets();
+    this.showToast(summary, () => this.undoFromToast(id));
+    return to;
   }
 
   // MARK: Attachment housekeeping
@@ -2753,6 +2834,61 @@ export class Vault {
     return this.readNotes(this.allNotes);
   }
 
+  /** Async variant of `readAllNotes()` so large or cloud-synced vaults don't block the main thread. */
+  private async readAllNotesAsync(): Promise<{ texts: Map<string, string>; unreadable: string[] }> {
+    // Respect tests that spy on `textFor` to simulate unreadable cloud files.
+    if (this.textFor !== Vault.prototype.textFor) return this.readAllNotes();
+    const texts = new Map<string, string>();
+    const unreadable: string[] = [];
+    const toRead: string[] = [];
+    for (const path of this.allNotes) {
+      const live = this.documents.get(path)?.text;
+      if (live !== undefined) texts.set(path, live);
+      else toRead.push(path);
+    }
+    const BATCH = 64;
+    for (let i = 0; i < toRead.length; i += BATCH) {
+      const chunk = toRead.slice(i, i + BATCH);
+      await Promise.all(
+        chunk.map(async (path) => {
+          try {
+            texts.set(path, (await fs.promises.readFile(this.abs(path))).toString("utf8"));
+          } catch {
+            unreadable.push(path);
+          }
+        }),
+      );
+    }
+    return { texts, unreadable };
+  }
+
+  /** Every `.canvas` file's text (unreadable canvases are skipped). */
+  private readAllCanvases(): Map<string, string> {
+    const texts = new Map<string, string>();
+    for (const path of this.canvases) {
+      try {
+        texts.set(path, fsx.readText(this.abs(path)));
+      } catch {
+        // Skip unreadable canvas.
+      }
+    }
+    return texts;
+  }
+
+  private async readAllCanvasesAsync(): Promise<Map<string, string>> {
+    const texts = new Map<string, string>();
+    await Promise.all(
+      this.canvases.map(async (path) => {
+        try {
+          texts.set(path, (await fs.promises.readFile(this.abs(path))).toString("utf8"));
+        } catch {
+          // Skip unreadable canvas.
+        }
+      }),
+    );
+    return texts;
+  }
+
   private readNotes(paths: Iterable<string>): { texts: Map<string, string>; unreadable: string[] } {
     const texts = new Map<string, string>();
     const unreadable: string[] = [];
@@ -2765,18 +2901,18 @@ export class Vault {
   }
 
   /**
-   * Which notes use each attachment, once the index has caught up. Null
-   * (after an alert) when a note can't be read: its links are unknown, so
+   * Which notes and canvases use each attachment, once the index has caught up.
+   * Null (after an alert) when a note can't be read: its links are unknown, so
    * nothing can safely be called unused or moved (VLT-17).
    */
   private async attachmentUsageNow(): Promise<{ usage: AttachmentUsage; texts: Map<string, string> } | null> {
     await this.indexingFinished();
-    const { texts, unreadable } = this.readAllNotes();
+    const [{ texts, unreadable }, canvases] = await Promise.all([this.readAllNotesAsync(), this.readAllCanvasesAsync()]);
     if (unreadable.length) {
       this.showError(this.unreadableMessage(unreadable));
       return null;
     }
-    return { usage: attachmentUsage(texts, this.attachments), texts };
+    return { usage: attachmentUsage(texts, this.attachments, canvases), texts };
   }
 
   private unreadableMessage(unreadable: string[]): string {
@@ -3024,11 +3160,20 @@ export class Vault {
     const mapping = new Map(plan.moves.map((move) => [move.from, move.to]));
     const before = new Attachments.AttachmentLookup(this.attachments);
     const after = new Attachments.AttachmentLookup(this.attachments.map((path) => mapping.get(path) ?? path));
-    let notesChanged = 0;
+    const changedNotes = new Set<string>();
+    const moveNotes: Record<string, string[]> = {};
+    for (const move of plan.moves) moveNotes[move.from] = [];
     for (const [note, text] of texts) {
-      if (rewriteAttachmentLinks(text, { oldNote: note, newNote: note, before, after, moves: mapping }) !== text) notesChanged++;
+      const rewritten = rewriteAttachmentLinks(text, { oldNote: note, newNote: note, before, after, moves: mapping });
+      if (rewritten !== text) {
+        changedNotes.add(note);
+        for (const move of plan.moves) {
+          if (usage.users.get(move.from)?.has(note)) moveNotes[move.from]!.push(note);
+        }
+      }
     }
-    this.attachmentOrganise = { moves: plan.moves, skipped: plan.skipped, notesChanged, scope: onlyNote };
+    for (const notes of Object.values(moveNotes)) notes.sort();
+    this.attachmentOrganise = { moves: plan.moves, skipped: plan.skipped, notesChanged: changedNotes.size, moveNotes, scope: onlyNote };
     this.changed();
   }
 
@@ -3523,11 +3668,35 @@ export class Vault {
   /** Everything the inspector shows about a note. */
   details(path: string): NoteDetails {
     const info = this.index.info(path);
+    const text = this.textFor(path) ?? "";
+    const seen = new Set<string>();
+    const attachments: NoteAttachmentInfo[] = [];
+    for (const entry of attachmentLinkTargets(text, path, this.attachmentLookup)) {
+      const key = (entry.resolved ?? entry.target).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      let size = 0;
+      if (entry.resolved !== null) {
+        try {
+          size = fs.statSync(this.abs(entry.resolved)).size;
+        } catch {
+          // Gone since last scan.
+        }
+      }
+      attachments.push({
+        target: entry.resolved ? P.basename(entry.resolved) : entry.target,
+        path: entry.resolved,
+        size,
+        isImage: P.isImage(entry.resolved ?? entry.target),
+        missing: entry.resolved === null,
+      });
+    }
     return {
       headings: info?.headings ?? [],
       backlinks: this.index.backlinks(path),
       mentions: this.index.unlinkedMentions(path),
       outgoing: this.index.outgoingLinks(path),
+      attachments,
       tags: info?.tags ?? [],
       aliases: info?.aliases ?? [],
       properties: info?.properties ?? [],
@@ -3597,9 +3766,10 @@ export class Vault {
   }
 
   /** Pasted image → attachment; returns the text to insert, or null. */
-  pasteImage(name: string, mime: string, data: Uint8Array): string | null {
+  pasteImage(name: string, mime: string, data: Uint8Array, notePath: string | null | undefined = this.activeTab?.path): string | null {
     try {
-      return this.saveAttachment(data, name || Attachments.pastedImageName(mime));
+      const fileName = Attachments.isGenericPastedName(name) ? Attachments.pastedImageName(mime) : name;
+      return this.saveAttachment(data, fileName, notePath);
     } catch (error) {
       this.showError(`Couldn’t save the pasted image: ${message(error)}`);
       return null;

@@ -2,11 +2,12 @@
 // dropped files and asset resolution confined to the vault. Pure resolution
 // rules are covered in tests/core/attachments.test.ts.
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Vault } from "../../src/main/vault";
-import { TempVault } from "./helpers";
+import { TempVault, recordingEditor } from "./helpers";
 import { assetMimeType, assetResponse, isServableAsset, parseRange } from "../../src/main/assets";
 
 let temp: TempVault;
@@ -135,12 +136,80 @@ describe("Attachments in the vault", () => {
     const outside = temp.outside();
     const photo = path.join(outside, "photo.jpg");
     const doc = path.join(outside, "report.pdf");
+    const zip = path.join(outside, "archive.zip");
     fs.writeFileSync(photo, "JPG");
     fs.writeFileSync(doc, "PDF");
+    fs.writeFileSync(zip, "ZIP");
 
-    expect(vault.importFiles([photo, doc])).toEqual(["![[photo.jpg]]", "[[report.pdf]]"]);
+    expect(vault.importFiles([photo, doc, zip])).toEqual(["![[photo.jpg]]", "![[report.pdf]]", "[[archive.zip]]"]);
     expect(temp.read("Attachments/photo.jpg")).toBe("JPG");
     expect(fs.existsSync(photo)).toBe(true); // the original is left alone
+  });
+
+  it("timestamps generic clipboard image names and sanitizes unsafe attachment names", () => {
+    const generic = vault.pasteImage("image.png", "image/png", new Uint8Array([1, 2]));
+    expect(generic).toMatch(/^!\[\[Pasted image \d{14}\.png\]\]$/);
+
+    const sanitized = vault.saveAttachment(new TextEncoder().encode("PNG"), "shot [1] #draft.png");
+    expect(sanitized).toBe("![[shot -1- -draft.png]]");
+    expect(temp.exists("Attachments/shot -1- -draft.png")).toBe(true);
+  });
+
+  it("saves pasted and dropped files into the target pane's note folder, not only the primary tab", () => {
+    temp.write("Other.md", "# Other\n");
+    vault.reload();
+    vault.open("Lore/Kyber.md");
+
+    vault.saveAttachment(new TextEncoder().encode("PNG"), "pane-shot.png", "Other.md");
+    expect(temp.exists("Attachments/Other/pane-shot.png")).toBe(true);
+    expect(temp.exists("Attachments/Lore/Kyber/pane-shot.png")).toBe(false);
+
+    const outside = temp.outside();
+    const pdf = path.join(outside, "brief.pdf");
+    fs.writeFileSync(pdf, "PDF");
+    expect(vault.importFiles([pdf], "Other.md")).toEqual(["![[brief.pdf]]"]);
+    expect(temp.exists("Attachments/Other/brief.pdf")).toBe(true);
+  });
+
+  it("skips dropped folders with a clear error and clears ReadOnly attributes on imported files", () => {
+    const outside = temp.outside();
+    const folder = path.join(outside, "MyFolder");
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, "a.png"), "PNG");
+
+    expect(vault.importFiles([folder])).toEqual([]);
+    expect(vault.errorMessage).toContain("folders can’t be attached");
+    expect(temp.exists("Attachments/MyFolder")).toBe(false);
+
+    const roFile = path.join(outside, "ro.png");
+    fs.writeFileSync(roFile, "PNG");
+    if (process.platform === "win32") execFileSync("attrib", ["+R", roFile]);
+    else fs.chmodSync(roFile, 0o444);
+
+    expect(vault.importFiles([roFile])).toEqual(["![[ro.png]]"]);
+    if (process.platform === "win32") {
+      const out = execFileSync("attrib", [temp.abs("Attachments/ro.png")], { encoding: "utf8" });
+      const flags = out.slice(0, out.search(/[A-Za-z]:\\/));
+      expect(flags.includes("R")).toBe(false);
+    }
+  });
+
+  it("reports resolved and missing attachments in note details and refreshes editor assets on disk updates", async () => {
+    const editor = recordingEditor();
+    const tracked = temp.open({ editor });
+    temp.write("Lore/Kyber.md", "![[crystal.png]]\n![[missing.png]]\n");
+    tracked.reload();
+    await tracked.indexingFinished();
+
+    const details = tracked.details("Lore/Kyber.md");
+    expect(details.attachments).toEqual([
+      { target: "crystal.png", path: "Lore/crystal.png", size: 3, isImage: true, missing: false },
+      { target: "missing.png", path: null, size: 0, isImage: true, missing: true },
+    ]);
+
+    editor.calls.length = 0;
+    tracked.handleDiskChanges(["Lore/crystal.png"], true);
+    expect(editor.calls.some((call) => call.method === "refreshAssets")).toBe(true);
   });
 
   it("links files already in the vault without copying", () => {
@@ -168,7 +237,7 @@ describe("Attachments in the vault", () => {
 
 describe("The asset scheme's responses", () => {
   it("knows which files it may serve", () => {
-    for (const file of ["a.png", "b.JPG", "c.svg", "d.mp4", "e.webm", "f.mp3", "g.wav", "h.flac", "i.opus", "Docs/j.pdf"]) expect(isServableAsset(file), file).toBe(true);
+    for (const file of ["a.png", "b.JPG", "c.svg", "d.mp4", "e.webm", "f.mp3", "g.wav", "h.flac", "i.opus", "Docs/j.pdf", "k.ico"]) expect(isServableAsset(file), file).toBe(true);
     for (const file of ["a.md", "b.exe", "c.html", "d.js", "e", "f.mp4.exe", ".pdf"]) expect(isServableAsset(file), file).toBe(false);
   });
 
@@ -182,6 +251,7 @@ describe("The asset scheme's responses", () => {
     expect(assetMimeType("x/a.pdf")).toBe("application/pdf");
     expect(assetMimeType("a.svg")).toBe("image/svg+xml");
     expect(assetMimeType("a.jpg")).toBe("image/jpeg");
+    expect(assetMimeType("a.ico")).toBe("image/x-icon");
   });
 
   it("parses Range headers", () => {

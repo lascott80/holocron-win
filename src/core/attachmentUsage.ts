@@ -9,6 +9,7 @@
 // change can be checked with `brokenLinks` before and after it's made.
 
 import { AttachmentLookup, isAttachmentTarget, normalize } from "./attachments";
+import { parseCanvas } from "./canvas";
 import { relativePath, rewrite } from "./linkRewriter";
 import { percentDecode } from "./noteParser";
 import { basename, dirname, extname, isUnder, join, stem, uniqueName, withoutExtension } from "./paths";
@@ -28,18 +29,42 @@ export function noteAttachmentFolder(root: string, notePath: string): string {
   return join(root, withoutExtension(notePath));
 }
 
-/** Each attachment link's target in a note, in order; null where it doesn't resolve. Links in code are ignored. */
-export function attachmentTargets(text: string, notePath: string, lookup: AttachmentLookup): (string | null)[] {
-  const targets: (string | null)[] = [];
+/** Each attachment link in a note, in order, with its written target and resolved vault path (or null when missing). */
+export function attachmentLinkTargets(text: string, notePath: string, lookup: AttachmentLookup): { target: string; resolved: string | null }[] {
+  const links: { target: string; resolved: string | null }[] = [];
   rewrite(
     text,
     (target) => {
-      if (isAttachmentTarget(target.path)) targets.push(lookup.resolve(target.path, notePath));
+      if (isAttachmentTarget(target.path)) links.push({ target: target.path, resolved: lookup.resolve(target.path, notePath) });
       return null;
     },
     { extended: true },
   );
-  return targets;
+  return links;
+}
+
+/** Each attachment link's target in a note, in order; null where it doesn't resolve. Links in code are ignored. */
+export function attachmentTargets(text: string, notePath: string, lookup: AttachmentLookup): (string | null)[] {
+  return attachmentLinkTargets(text, notePath, lookup).map((entry) => entry.resolved);
+}
+
+/** Every attachment a `.canvas` file references in its `file` nodes or `text` cards. */
+export function canvasAttachmentRefs(canvasText: string, canvasPath: string, lookup: AttachmentLookup): Set<string> {
+  const refs = new Set<string>();
+  const parsed = parseCanvas(canvasText);
+  if (!parsed.ok) return refs;
+  for (const node of parsed.canvas.nodes) {
+    if (node.type === "file") {
+      const target = node.file.replace(/\\/g, "/");
+      if (isAttachmentTarget(target)) {
+        const resolved = lookup.resolve(target, canvasPath);
+        if (resolved !== null) refs.add(resolved);
+      }
+    } else if (node.type === "text") {
+      for (const resolved of attachmentRefs(node.text, canvasPath, lookup)) refs.add(resolved);
+    }
+  }
+  return refs;
 }
 
 /** Every attachment a note links to or embeds, by vault path. */
@@ -109,10 +134,16 @@ export interface AttachmentUsage {
   mentions: Map<string, Set<string>>;
 }
 
-/** Works out `AttachmentUsage` from every note's text. */
+/**
+ * Works out `AttachmentUsage` from every note's text and (optionally) every
+ * `.canvas` file. Canvas references are recorded in both `users` and `mentions`
+ * because Holocron treats canvases as read-only: referenced files are never
+ * flagged unused or moved out from under a canvas.
+ */
 export function attachmentUsage(
   texts: Iterable<readonly [notePath: string, text: string]>,
   attachments: readonly string[],
+  canvases: Iterable<readonly [canvasPath: string, text: string]> = [],
 ): AttachmentUsage {
   const lookup = new AttachmentLookup(attachments);
   const names = new NameMentions(attachments);
@@ -122,6 +153,16 @@ export function attachmentUsage(
     const linked = attachmentRefs(text, note, lookup);
     for (const path of linked) users.get(path)?.add(note);
     for (const path of names.find(text)) if (!linked.has(path)) mentions.get(path)?.add(note);
+  }
+  for (const [canvasPath, text] of canvases) {
+    const linked = canvasAttachmentRefs(text, canvasPath, lookup);
+    for (const path of linked) {
+      users.get(path)?.add(canvasPath);
+      mentions.get(path)?.add(canvasPath);
+    }
+    for (const path of names.find(text)) {
+      if (!linked.has(path)) mentions.get(path)?.add(canvasPath);
+    }
   }
   return { users, mentions };
 }

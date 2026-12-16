@@ -3,7 +3,7 @@
 // disk happens in the main process; these functions work on path lists.
 
 import { LinkResolver } from "./noteParser";
-import { IMAGE_EXTENSIONS, NOTE_EXTENSIONS, basename, dirname, extname, isHidden, isImage, isNote } from "./paths";
+import { IMAGE_EXTENSIONS, NOTE_EXTENSIONS, basename, dirname, extname, isEmbeddableAttachment, isHidden, isImage, isNote, stem } from "./paths";
 
 export { IMAGE_EXTENSIONS as imageExtensions, isImage };
 
@@ -133,13 +133,40 @@ export function pastedImageName(mimeType: string, date: Date = new Date()): stri
   return `Pasted image ${stamp}.${extensionForMimeType(mimeType)}`;
 }
 
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const GENERIC_PASTED = /^(?:image|pasted image|clipboard|blob|screenshot)(?:\.[a-z0-9]+)?$/i;
+
+/** Whether a clipboard image name is a generic browser/OS placeholder that should get a timestamp instead. */
+export function isGenericPastedName(name: string): boolean {
+  const bare = name.split(/[\\/]/).pop()?.trim() ?? "";
+  return bare === "" || GENERIC_PASTED.test(bare);
+}
+
 /**
- * The text to insert for an attachment: an embed for images, a link
- * otherwise; by name when the name is unique in the vault.
+ * Cleans an attachment file name so it is safe on Windows and inside
+ * wikilinks (`[`, `]`, `|`, `#`, `^`, forbidden path characters, reserved
+ * device names). Keeps the extension intact when present.
+ */
+export function sanitizeAttachmentName(raw: string, fallbackBase = "Attachment"): { base: string; ext: string } {
+  const bare = (raw.split(/[\\/]/).pop() ?? "").replace(/[\u0000-\u001f]/g, "").trim();
+  const rawExt = extname(bare).replace(/[^a-zA-Z0-9]/g, "");
+  const rawBase = rawExt ? stem(bare) : bare;
+  let base = rawBase
+    .replace(/[<>:"/\\|?*\[\]#^]+/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/^[.\s]+|[.\s]+$/g, "");
+  if (!base || WINDOWS_RESERVED.test(base)) base = base ? `${base}-file` : fallbackBase;
+  return { base, ext: rawExt };
+}
+
+/**
+ * The text to insert for an attachment: an embed for images, audio, video
+ * and PDFs (which Holocron renders inline), a link otherwise; by name when
+ * the name is unique in the vault.
  */
 export function linkText(path: string, paths: readonly string[]): string {
   const name = basename(path).toLowerCase();
   const unique = paths.filter((other) => basename(other).toLowerCase() === name).length <= 1;
   const target = unique ? basename(path) : path;
-  return isImage(path) ? `![[${target}]]` : `[[${target}]]`;
+  return isEmbeddableAttachment(path) ? `![[${target}]]` : `[[${target}]]`;
 }

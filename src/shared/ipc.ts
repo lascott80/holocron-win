@@ -207,8 +207,10 @@ export interface AttachmentOrganiseView {
   moves: { from: string; to: string }[];
   /** Used files left alone because a note mentions them in a way Holocron can't update. */
   skipped: { path: string; notes: string[] }[];
-  /** How many notes' links will be updated. */
+  /** How many notes' links will be updated if all moves are confirmed. */
   notesChanged: number;
+  /** Per-move source path → note paths whose links would change for that move (for live counts when unticking). */
+  moveNotes?: Record<string, string[]>;
   /** The note whose attachments are being organised, or null for all of them. */
   scope: string | null;
 }
@@ -330,11 +332,23 @@ export interface TagCount {
   count: number;
 }
 
+export interface NoteAttachmentInfo {
+  /** Link target as written (for missing files) or file name. */
+  target: string;
+  /** Resolved vault path, or null when missing. */
+  path: string | null;
+  /** File size in bytes (0 when missing). */
+  size: number;
+  isImage: boolean;
+  missing: boolean;
+}
+
 export interface NoteDetails {
   headings: HeadingInfo[];
   backlinks: Backlink[];
   mentions: Mention[];
   outgoing: OutgoingLink[];
+  attachments: NoteAttachmentInfo[];
   tags: string[];
   aliases: string[];
   properties: { key: string; values: string[] }[];
