@@ -673,16 +673,29 @@ describe("createTrash (Recycle Bin with Undo staging)", () => {
   });
 
   it.runIf(process.platform === "win32")(
-    "clears Windows ReadOnly attributes on directories so rmdir does not fail with EPERM",
+    "clears Windows ReadOnly attributes on directories and files before removal",
     () => {
-      const roDir = path.join(dir, "ro-dir");
-      fs.mkdirSync(roDir);
-      setReadOnly(roDir, true);
-      expect(() => fs.rmdirSync(roDir)).toThrow(/EPERM/);
+      const hasReadOnlyAttr = (target: string) => {
+        const output = execFileSync("attrib", [target], { encoding: "utf8" });
+        const pathStart = output.search(/[A-Za-z]:\\/);
+        return (pathStart >= 0 ? output.slice(0, pathStart) : output).includes("R");
+      };
 
-      makeWritable(roDir);
-      expect(() => fs.rmdirSync(roDir)).not.toThrow();
-      expect(fs.existsSync(roDir)).toBe(false);
+      const roRoot = path.join(dir, "ro-tree");
+      const { leafDir, files } = buildReadOnlyTree(roRoot);
+      setReadOnly(roRoot, true);
+
+      expect(hasReadOnlyAttr(roRoot)).toBe(true);
+      expect(hasReadOnlyAttr(leafDir)).toBe(true);
+      expect(hasReadOnlyAttr(files[0])).toBe(true);
+
+      makeWritable(roRoot);
+
+      expect(hasReadOnlyAttr(roRoot)).toBe(false);
+      expect(hasReadOnlyAttr(leafDir)).toBe(false);
+      expect(hasReadOnlyAttr(files[0])).toBe(false);
+      expect(() => fs.rmSync(roRoot, { recursive: true, force: true })).not.toThrow();
+      expect(fs.existsSync(roRoot)).toBe(false);
     },
   );
 
