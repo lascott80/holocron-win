@@ -78,6 +78,8 @@ class AppStore {
   /** The editor last focused: the primary pane's ("main"), another pane's (its id, UI-40) or a stacked tab's ("tab:<id>", UI-48). */
   pane = $state<EditorPane>("main");
   editorReady = $state(false);
+  /** Focus was requested while the main editor host was hidden (e.g. EmptyEditor showing); retry once visible. */
+  pendingMainFocus = $state(false);
   /** Save Layout As… / Delete… (UI-49), or null. */
   workspaceDialog = $state<"save" | "delete" | null>(null);
   /** Panel widths (UI-02): sidebar 200–400 (260), inspector 240–420 (250); remembered in localStorage. */
@@ -161,6 +163,10 @@ class AppStore {
       const api = editorFor(pane);
       const target = api?.[method];
       if (typeof target === "function") target.apply(api, args);
+      if (method === "focus" && (pane ?? "main") === "main") {
+        const editorEl = document.getElementById("editor");
+        this.pendingMainFocus = !editorEl || !editorEl.contains(document.activeElement);
+      }
       // Loading a note or applying a disk change doesn't post "change"; keep word counts current.
       if ((pane ?? "main") !== activePane()) return;
       if (method === "setDocument") this.text = String(args[0] ?? "");

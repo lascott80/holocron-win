@@ -2,12 +2,13 @@
 // copy-in, duplicate and delete, with toasts and Undo restoring files and
 // links. Plus Windows specifics (forbidden names, case-only renames, CRLF).
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createTrash } from "../../src/main/fsx";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createTrash, makeWritable, removeTree } from "../../src/main/fsx";
 import type { Vault } from "../../src/main/vault";
-import { TempVault, allFiles, makeTempDir, removeDir, waitFor } from "./helpers";
+import { TempVault, allFiles, makeTempDir, waitFor } from "./helpers";
 
 let temp: TempVault;
 let vault: Vault;
@@ -558,7 +559,38 @@ describe("createTrash (Recycle Bin with Undo staging)", () => {
   beforeEach(() => {
     dir = makeTempDir();
   });
-  afterEach(() => removeDir(dir));
+  afterEach(() => {
+    vi.restoreAllMocks();
+    removeTree(dir);
+  });
+
+  function setReadOnly(target: string, isDir: boolean) {
+    if (process.platform === "win32") {
+      execFileSync("attrib", ["+R", target]);
+    } else {
+      fs.chmodSync(target, isDir ? 0o555 : 0o444);
+    }
+  }
+
+  function buildReadOnlyTree(root: string): { leafDir: string; files: string[]; dirs: string[] } {
+    const segments = ["_Unused", "2026-10-29", "Projects", "FSM", "2026-10-14 FSM Call"];
+    const dirs: string[] = [];
+    let current = root;
+    for (const segment of segments) {
+      current = path.join(current, segment);
+      fs.mkdirSync(current, { recursive: true });
+      dirs.push(current);
+    }
+    const files = ["shot-1.png", "shot-2.png", "shot-3.png"].map((name) => {
+      const file = path.join(current, name);
+      fs.writeFileSync(file, `fake-png:${name}`);
+      return file;
+    });
+    // Mark files first, then directories bottom-up so child creation/chmod works on POSIX too.
+    for (const file of files) setReadOnly(file, false);
+    for (const folder of [...dirs].reverse()) setReadOnly(folder, true);
+    return { leafDir: current, files, dirs };
+  }
 
   it("stages a copy, trashes the item, and restores it on Undo", async () => {
     const binned: string[] = [];
@@ -624,5 +656,237 @@ describe("createTrash (Recycle Bin with Undo staging)", () => {
     expect(other.toast?.actionTitle).toBe("Undo");
     other.runToastAction();
     expect(temp.read("Orders/Saber.md")).toContain("Needs [[Kyber]]");
+  });
+
+  it("clears stale staging trees containing read-only directories and files", () => {
+    const staging = path.join(dir, "staging");
+    const staleEntry = path.join(staging, "old-session");
+    fs.mkdirSync(staleEntry, { recursive: true });
+    buildReadOnlyTree(staleEntry);
+    setReadOnly(staleEntry, true);
+
+    const errors: Array<{ message: string; error: unknown }> = [];
+    createTrash(staging, async () => {}, { onError: (message, error) => errors.push({ message, error }) });
+
+    expect(fs.existsSync(staging)).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  it.runIf(process.platform === "win32")(
+    "clears Windows ReadOnly attributes on directories so rmdir does not fail with EPERM",
+    () => {
+      const roDir = path.join(dir, "ro-dir");
+      fs.mkdirSync(roDir);
+      setReadOnly(roDir, true);
+      expect(() => fs.rmdirSync(roDir)).toThrow(/EPERM/);
+
+      makeWritable(roDir);
+      expect(() => fs.rmdirSync(roDir)).not.toThrow();
+      expect(fs.existsSync(roDir)).toBe(false);
+    },
+  );
+
+  it("cleans up expired staged copies with read-only directories and files without throwing", async () => {
+    const staging = path.join(dir, "staging");
+    const errors: Array<{ message: string; error: unknown }> = [];
+    const trash = createTrash(staging, async (file) => removeTree(file), {
+      cleanupDelay: 20,
+      onError: (message, error) => errors.push({ message, error }),
+    });
+
+    const source = path.join(dir, "Vault", "Archived");
+    fs.mkdirSync(source, { recursive: true });
+    buildReadOnlyTree(source);
+
+    const restore = await trash.trash(source);
+    expect(restore).not.toBeNull();
+    expect(fs.existsSync(source)).toBe(false);
+
+    await waitFor(() => !fs.existsSync(staging) || allFiles(staging).length === 0);
+    expect(errors).toEqual([]);
+  });
+
+  it("retries transient EPERM/EBUSY errors when clearing stale staging", () => {
+    const staging = path.join(dir, "staging");
+    fs.mkdirSync(path.join(staging, "old"), { recursive: true });
+    fs.writeFileSync(path.join(staging, "old", "Shot.png"), "png");
+
+    const realRmSync = fs.rmSync.bind(fs);
+    let attempts = 0;
+    const rmSpy = vi.spyOn(fs, "rmSync").mockImplementation((target, options) => {
+      if (path.resolve(String(target)) === path.resolve(staging) && attempts < 2) {
+        const code = attempts === 0 ? "EPERM" : "EBUSY";
+        attempts++;
+        throw Object.assign(new Error(`${code}: transient lock`), { code });
+      }
+      return realRmSync(target, options);
+    });
+
+    const errors: Array<{ message: string; error: unknown }> = [];
+    try {
+      createTrash(staging, async () => {}, { onError: (message, error) => errors.push({ message, error }) });
+    } finally {
+      rmSpy.mockRestore();
+    }
+
+    expect(attempts).toBe(2);
+    expect(fs.existsSync(staging)).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  it("quarantines stale staging on persistent cleanup failure without aborting startup", async () => {
+    const staging = path.join(dir, "staging");
+    const staleFile = path.join(staging, "old", "Keep.png");
+    fs.mkdirSync(path.dirname(staleFile), { recursive: true });
+    fs.writeFileSync(staleFile, "keep-me");
+
+    const realRmSync = fs.rmSync.bind(fs);
+    const rmSpy = vi.spyOn(fs, "rmSync").mockImplementation((target, options) => {
+      if (path.resolve(String(target)) === path.resolve(staging)) {
+        throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+      }
+      return realRmSync(target, options);
+    });
+
+    const errors: Array<{ message: string; error: unknown }> = [];
+    let trash: ReturnType<typeof createTrash>;
+    try {
+      trash = createTrash(staging, async (file) => realRmSync(file, { recursive: true }), {
+        onError: (message, error) => errors.push({ message, error }),
+      });
+    } finally {
+      rmSpy.mockRestore();
+    }
+
+    expect(fs.existsSync(staging)).toBe(false);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toContain("quarantined");
+    expect((errors[0].error as NodeJS.ErrnoException).code).toBe("EPERM");
+
+    const quarantined = fs.readdirSync(dir).filter((name) => name.startsWith("staging.quarantine-"));
+    expect(quarantined).toHaveLength(1);
+    expect(fs.readFileSync(path.join(dir, quarantined[0], "old", "Keep.png"), "utf8")).toBe("keep-me");
+
+    // Trashing and Undo still work using a fresh staging folder, and later launches stay clean.
+    const note = path.join(dir, "Fresh.md");
+    fs.writeFileSync(note, "hello");
+    const restore = (await trash!.trash(note))!;
+    expect(fs.existsSync(note)).toBe(false);
+    restore();
+    expect(fs.readFileSync(note, "utf8")).toBe("hello");
+
+    const secondErrors: unknown[] = [];
+    createTrash(staging, async () => {}, { onError: (m, e) => secondErrors.push([m, e]) });
+    expect(secondErrors).toEqual([]);
+    expect(fs.existsSync(path.join(dir, quarantined[0], "old", "Keep.png"))).toBe(true);
+  });
+
+  it("does not abort startup even if both cleanup and quarantine fail", () => {
+    const staging = path.join(dir, "staging");
+    fs.mkdirSync(path.join(staging, "old"), { recursive: true });
+    fs.writeFileSync(path.join(staging, "old", "Locked.png"), "x");
+
+    const realRmSync = fs.rmSync.bind(fs);
+    const realRenameSync = fs.renameSync.bind(fs);
+    const rmSpy = vi.spyOn(fs, "rmSync").mockImplementation((target, options) => {
+      if (path.resolve(String(target)) === path.resolve(staging)) {
+        throw Object.assign(new Error("EPERM: locked"), { code: "EPERM" });
+      }
+      return realRmSync(target, options);
+    });
+    const renameSpy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (path.resolve(String(from)) === path.resolve(staging)) {
+        throw Object.assign(new Error("EBUSY: in use"), { code: "EBUSY" });
+      }
+      return realRenameSync(from, to);
+    });
+
+    const errors: Array<{ message: string; error: unknown }> = [];
+    try {
+      expect(() => createTrash(staging, async () => {}, { onError: (message, error) => errors.push({ message, error }) })).not.toThrow();
+    } finally {
+      rmSpy.mockRestore();
+      renameSpy.mockRestore();
+    }
+
+    expect(errors).toHaveLength(2);
+    expect(fs.existsSync(path.join(staging, "old", "Locked.png"))).toBe(true);
+  });
+
+  it("catches and logs timer cleanup failures instead of throwing uncaught exceptions", async () => {
+    const staging = path.join(dir, "staging");
+    const errors: Array<{ message: string; error: unknown }> = [];
+    const realRmSync = fs.rmSync.bind(fs);
+    const trash = createTrash(staging, async (file) => realRmSync(file, { recursive: true }), {
+      cleanupDelay: 20,
+      onError: (message, error) => errors.push({ message, error }),
+    });
+
+    const file = path.join(dir, "Locked.png");
+    fs.writeFileSync(file, "png");
+    const rmSpy = vi.spyOn(fs, "rmSync").mockImplementation((target, options) => {
+      if (path.resolve(String(target)).startsWith(path.resolve(staging))) {
+        throw Object.assign(new Error("EPERM: timer cleanup failed"), { code: "EPERM" });
+      }
+      return realRmSync(target, options);
+    });
+
+    try {
+      await trash.trash(file);
+      await waitFor(() => errors.length > 0, 3000);
+    } finally {
+      rmSpy.mockRestore();
+    }
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toContain("expired trash staging");
+  });
+
+  it("preserves the original delete error when staged cleanup fails, and keeps Undo working if wrapper cleanup fails", async () => {
+    const staging = path.join(dir, "staging");
+    const errors: Array<{ message: string; error: unknown }> = [];
+    const realRmSync = fs.rmSync.bind(fs);
+
+    const failingTrash = createTrash(
+      staging,
+      async () => {
+        throw new Error("Recycle Bin unavailable");
+      },
+      { onError: (message, error) => errors.push({ message, error }) },
+    );
+    const file = path.join(dir, "Note.md");
+    fs.writeFileSync(file, "keep");
+
+    let rmSpy = vi.spyOn(fs, "rmSync").mockImplementation((target, options) => {
+      if (path.resolve(String(target)).startsWith(path.resolve(staging))) {
+        throw Object.assign(new Error("EPERM: cleanup failed"), { code: "EPERM" });
+      }
+      return realRmSync(target, options);
+    });
+    try {
+      await expect(failingTrash.trash(file)).rejects.toThrow("Recycle Bin unavailable");
+    } finally {
+      rmSpy.mockRestore();
+    }
+    expect(errors).toHaveLength(1);
+
+    errors.length = 0;
+    const workingTrash = createTrash(staging, async (target) => realRmSync(target, { recursive: true }), {
+      onError: (message, error) => errors.push({ message, error }),
+    });
+    const restore = (await workingTrash.trash(file))!;
+    rmSpy = vi.spyOn(fs, "rmSync").mockImplementation((target, options) => {
+      if (path.resolve(String(target)).startsWith(path.resolve(staging))) {
+        throw Object.assign(new Error("EPERM: wrapper cleanup failed"), { code: "EPERM" });
+      }
+      return realRmSync(target, options);
+    });
+    try {
+      expect(() => restore()).not.toThrow();
+    } finally {
+      rmSpy.mockRestore();
+    }
+    expect(fs.readFileSync(file, "utf8")).toBe("keep");
+    expect(errors).toHaveLength(1);
   });
 });

@@ -31,7 +31,7 @@ import {
 } from "@core/attachmentUsage";
 import { VaultIndex } from "@core/vaultIndex";
 import { combineVersions, findSyncConflicts, type SyncConflict } from "@core/syncConflicts";
-import { dailyNoteDate, dailyNotePath, renderPlaceholders } from "@core/dailyNotes";
+import { DEFAULT_DAILY_FORMAT, dailyNoteDate, dailyNotePath, formatDate, renderPlaceholders } from "@core/dailyNotes";
 import { compileQuery, INVALID_REGEX_MESSAGE, parseQuery, replaceMatches, runSearch, type Replacement } from "@core/vaultSearch";
 import { buildTagTree, isValidTagName, renameTagInText, type TagNode, type TagSort } from "@core/tagTree";
 import { noteText, renderTemplate } from "@core/templates";
@@ -3166,16 +3166,16 @@ export class Vault {
 
   /**
    * Makes sure the daily note for `date` exists — creating it from the
-   * template, if one is set — without opening it. `warning` says the
-   * template wasn't found (the note is then created empty). Throws if the
-   * note can't be created.
+   * template if one is set, or with a `# YYYY-MM-DD` heading otherwise —
+   * without opening it. `warning` says the template wasn't found (the note is
+   * then created empty). Throws if the note can't be created.
    */
   ensureDailyNote(date = new Date()): { path: string; created: boolean; warning: string | null } {
     const settings = this.dailyNoteSettings;
     const path = dailyNotePath(date, settings.folder, settings.format);
     if (fsx.exists(this.abs(path))) return { path, created: false, warning: null };
     let warning: string | null = null;
-    let text = "";
+    let text = `# ${formatDate(date, DEFAULT_DAILY_FORMAT)}\n\n`;
     const template = settings.template.trim();
     if (template) {
       const templatePath = this.templatePath(template);
@@ -3185,8 +3185,12 @@ export class Vault {
       } catch {
         source = null;
       }
-      if (source !== null) text = renderPlaceholders(source, date, P.stem(path), settings.format);
-      else warning = `The daily note template “${template}” wasn’t found, so the note was created empty.`;
+      if (source !== null) {
+        text = renderPlaceholders(source, date, P.stem(path), settings.format);
+      } else {
+        text = "";
+        warning = `The daily note template “${template}” wasn’t found, so the note was created empty.`;
+      }
     }
     try {
       fsx.writeAtomic(this.abs(path), text, { withoutOverwriting: true });
@@ -3199,9 +3203,9 @@ export class Vault {
     return { path, created: true, warning };
   }
 
-  /** Opens the daily note for `date` (today by default), creating it — from the template, if set — when needed. */
+  /** Opens the daily note for `date` (today by default), creating it — from the template, if set, or with `# YYYY-MM-DD` — when needed. */
   openDailyNote(date = new Date(), inNewTab = false): string | null {
-    let result: { path: string; warning: string | null };
+    let result: { path: string; created: boolean; warning: string | null };
     try {
       result = this.ensureDailyNote(date);
     } catch (error) {
@@ -3209,6 +3213,15 @@ export class Vault {
       return null;
     }
     this.open(result.path, inNewTab);
+    if (result.created) {
+      const text = this.documents.get(result.path)?.text ?? "";
+      if (text.length > 0) {
+        const lines = text.split(/\r\n|\n|\r/);
+        const lastLine = lines.length;
+        const column = lines[lastLine - 1]!.length;
+        this.editor.reveal(result.path, lastLine, column, column);
+      }
+    }
     this.editor.focus();
     if (result.warning) this.showError(result.warning);
     return result.path;

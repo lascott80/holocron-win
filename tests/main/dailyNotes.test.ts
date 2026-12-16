@@ -4,10 +4,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { UiRequest } from "@shared/ipc";
 import type { Vault } from "../../src/main/vault";
-import { TempVault } from "./helpers";
+import { TempVault, recordingEditor } from "./helpers";
 
 let temp: TempVault;
 let vault: Vault;
+let editor: ReturnType<typeof recordingEditor>;
 let ui: UiRequest[];
 
 const day = (d: number) => new Date(2026, 9, d, 9);
@@ -19,7 +20,8 @@ beforeEach(() => {
   temp.write("Daily/2026-10-03.md", "Oct 3\n");
   temp.write("Daily/Meeting.md", "Not a daily note\n");
   ui = [];
-  vault = temp.open({ ui: (request) => ui.push(request) });
+  editor = recordingEditor();
+  vault = temp.open({ editor, ui: (request) => ui.push(request) });
   vault.dailyNoteSettingsOverride = { folder: "Daily", format: "YYYY-MM-DD", template: "Templates/Daily" };
 });
 
@@ -34,6 +36,17 @@ describe("Daily notes in the vault", () => {
     expect(temp.read(path!)).toBe("# 2026-10-05\n\n← [[2026-10-04]] · [[2026-10-06]] →\n\n## Notes\n");
     expect(vault.activeTab?.path).toBe(path);
     expect(vault.allNotes).toContain(path);
+    expect(editor.calls.find((call) => call.method === "reveal")?.args).toEqual([path, 6, 0, 0]);
+    expect(editor.calls.some((call) => call.method === "focus")).toBe(true);
+  });
+
+  it("without a template, starts a fresh daily note with # YYYY-MM-DD and puts the cursor ready to type below it", () => {
+    vault.dailyNoteSettingsOverride = { folder: "Daily", format: "YYYY-MM-DD", template: "" };
+    const path = vault.openDailyNote(day(5));
+    expect(path).toBe("Daily/2026-10-05.md");
+    expect(temp.read(path!)).toBe("# 2026-10-05\n\n");
+    expect(editor.calls.find((call) => call.method === "reveal")?.args).toEqual([path, 3, 0, 0]);
+    expect(editor.calls.at(-1)?.method).toBe("focus");
   });
 
   it("finds the template by name or with its extension", () => {
@@ -46,6 +59,8 @@ describe("Daily notes in the vault", () => {
   it("opens an existing note without touching it", () => {
     const path = vault.openDailyNote(day(3));
     expect(temp.read(path!)).toBe("Oct 3\n");
+    expect(editor.calls.some((call) => call.method === "reveal")).toBe(false);
+    expect(editor.calls.some((call) => call.method === "focus")).toBe(true);
   });
 
   it("a missing template still creates the note", () => {

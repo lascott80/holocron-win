@@ -3,7 +3,7 @@
      appearance, mode and focus mode in sync, and handles files dropped from
      File Explorer (linked if in the vault, else copied in — VLT-10). -->
 <script lang="ts">
-  import { mount, onMount, unmount } from "svelte";
+  import { mount, onMount, tick, unmount } from "svelte";
   import { app } from "../lib/app.svelte";
   import { call, editorFor } from "../lib/host";
   import { editorVariables } from "../lib/theme";
@@ -47,6 +47,16 @@
   $effect(() => {
     const mode = app.settings.revealMarkup;
     if (app.editorReady) editorFor("main")?.setRevealMode(mode);
+  });
+
+  // If main asked to focus the editor before state made it visible (display: none), focus once shown.
+  $effect(() => {
+    if (visible && app.editorReady && app.pendingMainFocus) {
+      app.pendingMainFocus = false;
+      void tick().then(() => {
+        if (visible) editorFor("main")?.focus();
+      });
+    }
   });
 
   // ```base blocks render the Base view inline (read-only), and ```query blocks follow the index (§9.5).

@@ -79,7 +79,9 @@ export class HolocronApp {
   readonly paneEditors = new Map<string, EditorBridge>();
   readonly search = new SearchService(() => this.vault?.index.searchSnapshot() ?? []);
   readonly updater = new Updater({ store: this.store, settings: () => this.settings, pushState: () => this.pushState(), saveAll: () => this.saveAll() });
-  readonly trash = createTrash(path.join(app.getPath("userData"), "trash-staging"), (file) => shell.trashItem(file));
+  readonly trash = createTrash(path.join(app.getPath("userData"), "trash-staging"), (file) => shell.trashItem(file), {
+    onError: (message, error) => log.warn(`${message}: ${errorText(error)}`),
+  });
   readonly capture = new CaptureWindow({
     info: () => this.captureInfo(),
     preload: path.join(import.meta.dirname, "../preload/index.cjs"),

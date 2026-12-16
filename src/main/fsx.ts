@@ -126,6 +126,71 @@ function realpathOrSelf(file: string): string {
   }
 }
 
+function existsLstat(target: string): boolean {
+  try {
+    fs.lstatSync(target);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code !== "ENOENT" && code !== "ENOTDIR";
+  }
+}
+
+/**
+ * Clears read-only attributes on `target` and its descendants without
+ * following symlinks or junctions, so Windows `unlink`/`rmdir` won't fail
+ * with `EPERM` on read-only files or directories.
+ */
+export function makeWritable(target: string): void {
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(target);
+  } catch {
+    return;
+  }
+  if (stat.isSymbolicLink()) return;
+  if (stat.isDirectory()) {
+    try {
+      fs.chmodSync(target, 0o777);
+    } catch {
+      // Best-effort; removal below will report if it still fails.
+    }
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(target, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      makeWritable(path.join(target, entry.name));
+    }
+    return;
+  }
+  try {
+    fs.chmodSync(target, 0o666);
+  } catch {
+    // Best-effort; removal below will report if it still fails.
+  }
+}
+
+/**
+ * Recursively removes `target`, clearing read-only attributes on directories
+ * and descendants first and retrying on transient Windows file locks.
+ */
+export function removeTree(target: string): void {
+  if (!existsLstat(target)) return;
+  makeWritable(target);
+  withRetry(() => {
+    try {
+      fs.rmSync(target, { recursive: true, force: true });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (RETRYABLE.has(code)) makeWritable(target);
+      throw error;
+    }
+  });
+}
+
 /**
  * Moves items to the Recycle Bin. Electron's `shell.trashItem` doesn't say
  * where an item went, so for Undo a copy is kept in a staging folder and
@@ -136,12 +201,64 @@ export interface Trash {
   trash(file: string): Promise<(() => void) | null>;
 }
 
-export function createTrash(stagingRoot: string, trashItem: (file: string) => Promise<void>): Trash {
-  // Staged copies from earlier sessions are stale.
-  fs.rmSync(stagingRoot, { recursive: true, force: true });
+export interface TrashOptions {
+  /** Called when best-effort staging cleanup fails. Defaults to `console.warn`. */
+  onError?: (message: string, error: unknown) => void;
+  /** How long a staged Undo copy is kept before cleanup, in milliseconds. Defaults to 60 000. */
+  cleanupDelay?: number;
+}
+
+function quarantineTarget(stagingRoot: string): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return `${stagingRoot}.quarantine-${stamp}-${randomUUID().slice(0, 8)}`;
+}
+
+export function createTrash(stagingRoot: string, trashItem: (file: string) => Promise<void>, options: TrashOptions = {}): Trash {
+  const root = path.resolve(stagingRoot);
+  const cleanupDelay = options.cleanupDelay ?? 60_000;
+  const report = (message: string, error: unknown) => {
+    try {
+      if (options.onError) options.onError(message, error);
+      else console.warn(message, error);
+    } catch {
+      // Reporting a cleanup failure must never fail the app.
+    }
+  };
+  const removeSafely = (target: string, context: string) => {
+    try {
+      removeTree(target);
+    } catch (error) {
+      report(context, error);
+    }
+  };
+
+  // Staged copies from earlier sessions are stale. Cleanup is best-effort:
+  // never let a locked or read-only staging tree abort app startup, and
+  // quarantine it aside if deletion still fails so future launches stay clean.
+  if (existsLstat(root)) {
+    try {
+      removeTree(root);
+    } catch (error) {
+      if (existsLstat(root)) {
+        const quarantined = quarantineTarget(root);
+        try {
+          move(root, quarantined);
+          report(`Couldn’t clear stale trash staging folder; quarantined it to ${quarantined}`, error);
+        } catch (quarantineError) {
+          report(`Couldn’t clear stale trash staging folder (${root})`, error);
+          report(`Couldn’t quarantine stale trash staging folder to ${quarantined}`, quarantineError);
+        }
+      } else {
+        report(`Couldn’t clear stale trash staging folder (${root})`, error);
+      }
+    }
+  }
+
   return {
     async trash(file) {
-      let staged: string | null = path.join(stagingRoot, randomUUID(), path.basename(file));
+      let staged: string | null = path.join(root, randomUUID(), path.basename(file));
       try {
         copy(file, staged);
       } catch {
@@ -150,20 +267,23 @@ export function createTrash(stagingRoot: string, trashItem: (file: string) => Pr
       try {
         await trashItem(file);
       } catch (error) {
-        if (staged) fs.rmSync(path.dirname(staged), { recursive: true, force: true });
+        if (staged) removeSafely(path.dirname(staged), "Couldn’t remove staged trash copy after failed delete");
         throw error;
       }
       if (!staged) return null;
       const stagedCopy = staged;
       // Undo is offered for a few seconds; keep the copy a little longer.
-      const cleanup = setTimeout(() => fs.rmSync(path.dirname(stagedCopy), { recursive: true, force: true }), 60_000);
+      const cleanup = setTimeout(
+        () => removeSafely(path.dirname(stagedCopy), "Couldn’t remove expired trash staging copy"),
+        cleanupDelay,
+      );
       cleanup.unref?.();
       return () => {
         clearTimeout(cleanup);
         mkdirp(path.dirname(file));
         if (fs.existsSync(file)) throw Object.assign(new Error(`“${path.basename(file)}” already exists.`), { code: "EEXIST" });
         move(stagedCopy, file);
-        fs.rmSync(path.dirname(stagedCopy), { recursive: true, force: true });
+        removeSafely(path.dirname(stagedCopy), "Couldn’t remove trash staging folder after Undo");
       };
     },
   };
